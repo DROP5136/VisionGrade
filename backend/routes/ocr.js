@@ -7,6 +7,8 @@ const multer   = require('multer');
 const path     = require('path');
 const os       = require('os');
 const fs       = require('fs');
+const { randomUUID } = require('crypto');
+const { limits } = require('../config/runtime');
 
 const { protect } = require('../middleware/authMiddleware');
 const {
@@ -17,8 +19,6 @@ const {
 
 const router = express.Router();
 
-const MAX_MB = parseInt(process.env.MAX_FILE_SIZE_MB, 10) || 50;
-
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => {
@@ -27,24 +27,23 @@ const upload = multer({
       cb(null, dest);
     },
     filename: (_req, file, cb) => {
-      const safe = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
-      cb(null, `${Date.now()}_${safe}`);
+      cb(null, randomUUID());
     },
   }),
-  limits: { fileSize: MAX_MB * 1024 * 1024 },
+  limits: { fileSize: limits.maxAnswerSheetBytes, files: 1, fields: 10, fieldSize: 1024 },
   fileFilter: (_req, file, cb) => {
     const allowedTypes = [
       'application/pdf',
       'image/jpeg',
       'image/png',
-      'image/tiff',
-      'image/bmp',
       'image/webp',
     ];
-    if (allowedTypes.includes(file.mimetype)) {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const allowedExtensions = ['.pdf', '.jpg', '.jpeg', '.png', '.webp'];
+    if (allowedTypes.includes(file.mimetype) && allowedExtensions.includes(ext)) {
       cb(null, true);
     } else {
-      cb(new Error('Unsupported file type: accepted formats are PDF, JPEG, PNG, TIFF, BMP, WEBP.'), false);
+      cb(Object.assign(new Error('Unsupported file type: accepted formats are PDF, JPEG, PNG, WEBP.'), { statusCode: 415 }), false);
     }
   },
 });

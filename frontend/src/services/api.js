@@ -2,10 +2,20 @@ import axios from 'axios';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5001/api';
 
+export const describeApiError = (error, fallback = 'Request failed.') =>
+  error?.response?.data?.error || error?.response?.data?.message ||
+  (!error?.response
+    ? (error?.code === 'ECONNABORTED' ? 'The request timed out. Please retry.' : `Cannot reach the API at ${API_BASE}. Check that the backend is running.`)
+    : `${fallback} (HTTP ${error.response.status})`);
+
 export const api = axios.create({
   baseURL: API_BASE,
   timeout: 120000, // 2 min — topic detection can take ~60s with Gemini retry
 });
+
+export const configApi = {
+  getLimits: () => api.get('/health/limits').then((r) => r.data.limits),
+};
 
 /**
  * Question generation and answer generation run the LLM once per small batch of
@@ -93,6 +103,10 @@ export const questionApi = {
 
 // ── Exam Session API ─────────────────────────────────────────────────────────
 export const sessionApi = {
+  getAnswerDraft: (projectId) => api.get(`/sessions/answer-key/${projectId}`).then((r) => r.data),
+  generateAnswerDraft: (projectId) => api.post(`/sessions/answer-key/${projectId}/generate`, null, { timeout: LLM_BATCH_TIMEOUT }).then((r) => r.data),
+  saveAnswerDraft: (projectId, questionId, payload) => api.patch(`/sessions/answer-key/${projectId}/${questionId}`, payload).then((r) => r.data),
+  approveAnswerDraft: (projectId, questionId, version) => api.post(`/sessions/answer-key/${projectId}/${questionId}/approve`, { version }).then((r) => r.data),
   finalize: (projectId) =>
     api.post(`/sessions/finalize/${projectId}`, null, { timeout: LLM_BATCH_TIMEOUT })
       .then((r) => r.data),
@@ -204,8 +218,8 @@ export const ocrApi = {
 const EVAL_TIMEOUT = 20 * 60 * 1000;
 
 export const evaluationApi = {
-  evaluateSheet: (sheetId) =>
-    api.post(`/evaluation/sheets/${sheetId}`, null, { timeout: EVAL_TIMEOUT }).then((r) => r.data),
+  evaluateSheet: (sheetId, reevaluate = false) =>
+    api.post(`/evaluation/sheets/${sheetId}`, { reevaluate }, { timeout: EVAL_TIMEOUT }).then((r) => r.data),
 
   evaluateAll: (sessionId) =>
     api.post(`/evaluation/sessions/${sessionId}/evaluate-all`, null, { timeout: EVAL_TIMEOUT })

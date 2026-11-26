@@ -1,8 +1,9 @@
 const Project = require('../models/Project');
+const mongoose = require('mongoose');
 const ExamSession = require('../models/ExamSession');
 const SourceDocument = require('../models/sourceDocument');
 const { generateModelAnswers } = require('../services/answerGenerationService');
-const { criteriaToSchemeString, normalizeCriteria, enforceCriteriaForType } = require('../utils/markingCriteria');
+const { validateAnswer, validateAnswerKey, applyDraft } = require('../utils/answerKey');
 const { buildQuestionPaperLatex, buildAnswerKeyLatex } = require('../services/latexExportService');
 const { compileLatexToPdf } = require('../services/latexCompileService');
 const { sanitizeFilename } = require('../utils/latexEscape');
@@ -81,24 +82,6 @@ const collectSourceDocuments = async (project) => {
   return documents;
 };
 
-const buildFallbackAnswers = (approvedPayload) =>
-  approvedPayload.map((q, i) => {
-    const markingCriteria = normalizeCriteria(q.markingCriteria || q.markingScheme, q.marks);
-    const fallback = enforceCriteriaForType(
-      q.type,
-      markingCriteria.length ? markingCriteria : [{ point: 'Accurate complete answer', marks: Number(q.marks) || 0 }],
-      q.marks
-    );
-    return {
-      questionNumber: i + 1,
-      correctAnswer:  q.correctAnswer || '',
-      modelAnswer:    q.correctAnswer || q.explanation || '',
-      markingCriteria: fallback,
-      markingScheme:  criteriaToSchemeString(fallback) || `Full marks (${q.marks}): complete and accurate answer.`,
-      explanation:    q.explanation || '',
-    };
-  });
-
 const formatSession = (session) => ({
   id:              session._id,
   projectId:       session.projectId,
@@ -124,141 +107,216 @@ const formatSession = (session) => ({
     modelAnswer:    q.modelAnswer,
     markingScheme:  q.markingScheme,
     markingCriteria: q.markingCriteria || [],
+    acceptedAnswers: q.acceptedAnswers || [],
+    answerSource:   q.answerSource || null,
+    answerProvider: q.answerProvider || null,
     explanation:    q.explanation,
   })),
 });
 
+const answerDraft = (project) => ({
+  projectId: project._id,
+  version: project.__v,
+  finalizedAt: project.answerKeyFinalizedAt || null,
+  finalized: Boolean(project.answerKeyFinalizedAt),
+  questions: project.generatedQuestions.filter((q) => q.approved).map((q) => ({
+    id: String(q._id),
+    questionText: q.questionText,
+    type: q.type,
+    marks: q.marks,
+    options: q.options || [],
+    correctAnswer: q.correctAnswer || '',
+    acceptedAnswers: q.acceptedAnswers || [],
+    modelAnswer: q.modelAnswer || '',
+    markingCriteria: q.markingCriteria || [],
+    explanation: q.explanation || '',
+    answerStatus: q.answerStatus || 'pending',
+    answerSource: q.answerSource || null,
+    answerProvider: q.answerProvider || null,
+    errors: validateAnswer(q),
+  })),
+});
+
+const errorWithStatus = (message, statusCode) => Object.assign(new Error(message), { statusCode });
+const ensureNotFinalized = async (project) => {
+  if (project.answerKeyFinalizedAt || await ExamSession.exists({ projectId: project._id })) {
+    throw errorWithStatus('This exam is finalized; its answer key cannot be changed.', 409);
+  }
+};
+const saveDraftVersion = async (project) => {
+  const saved = await Project.findOneAndUpdate(
+    { _id: project._id, teacherId: project.teacherId, __v: project.__v, answerKeyFinalizedAt: null },
+    { $set: { generatedQuestions: project.generatedQuestions }, $inc: { __v: 1 } },
+    { new: true, runValidators: true }
+  );
+  if (!saved) throw errorWithStatus('The project changed. Reload the answer key and retry.', 409);
+  return saved;
+};
+const handleAnswerError = (err, res, next) => {
+  if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
+  return next(err);
+};
+
+const getAnswerDraft = async (req, res, next) => {
+  try {
+    const project = await loadOwnedProject(req.params.projectId, req.teacher._id);
+    const draft = answerDraft(project);
+    draft.finalized = draft.finalized || Boolean(await ExamSession.exists({ projectId: project._id }));
+    res.json({ success: true, draft });
+  } catch (err) { handleAnswerError(err, res, next); }
+};
+
+const generateAnswerDraft = async (req, res, next) => {
+  try {
+    const project = await loadOwnedProject(req.params.projectId, req.teacher._id);
+    await ensureNotFinalized(project);
+    const approved = project.generatedQuestions.filter((q) => q.approved);
+    if (!approved.length) throw errorWithStatus('Approve questions before generating answers.', 400);
+    const reusable = approved.filter((q) => (q.answerStatus || 'pending') === 'pending' && !validateAnswer(q).length);
+    for (const q of reusable) q.answerStatus = 'draft';
+    const missing = approved.filter((q) => q.answerSource !== 'teacher' && q.answerStatus !== 'approved' &&
+      ((q.answerStatus || 'pending') === 'pending' || validateAnswer(q).length));
+    if (!missing.length) {
+      const saved = reusable.length ? await saveDraftVersion(project) : project;
+      return res.json({ success: true, draft: answerDraft(saved), message: 'No answers need generation; review the saved drafts.' });
+    }
+    const sourceDocuments = await collectSourceDocuments(project);
+    if (!sourceDocuments.length) {
+      throw errorWithStatus('No readable source material is available. Enter and approve answers manually.', 400);
+    }
+    const examInfo = {
+      examTitle: project.examInfo?.examTitle || project.title,
+      subject: project.examInfo?.subject || project.subject || project.detectedSubject || '',
+      totalMarks: approved.reduce((sum, q) => sum + Number(q.marks), 0),
+    };
+    let generated;
+    try {
+      generated = await generateModelAnswers(missing.map((q) => ({
+        _id: q._id, topicName: q.topicName, type: q.type, difficulty: q.difficulty,
+        marks: q.marks, questionText: q.questionText, options: q.options,
+        correctAnswer: q.correctAnswer, sourceEvidence: q.sourceEvidence,
+      })), sourceDocuments, examInfo);
+    } catch (err) {
+      console.error('[sessionController] Answer generation failed:', err.message);
+      throw errorWithStatus('Answer generation failed. Retry or enter answers manually.', 502);
+    }
+    const byId = new Map(generated.answers.map((a) => [String(a.sourceQuestionId), a]));
+    if (byId.size !== missing.length || generated.answers.length !== missing.length) {
+      throw errorWithStatus('Answer generation returned missing or duplicate question IDs.', 502);
+    }
+    for (const q of missing) {
+      const answer = byId.get(String(q._id));
+      if (!answer) throw errorWithStatus(`Answer generation omitted question ${q._id}.`, 502);
+      const errors = validateAnswer({ ...q.toObject(), ...answer });
+      if (errors.length) throw errorWithStatus(errors.join('; '), 502);
+    }
+    for (const q of missing) {
+      applyDraft(q, byId.get(String(q._id)), 'generated');
+      q.answerProvider = generated.provider;
+    }
+    const saved = await saveDraftVersion(project);
+    res.json({ success: true, draft: answerDraft(saved), message: 'Generated answers saved as drafts for teacher review.' });
+  } catch (err) { handleAnswerError(err, res, next); }
+};
+
+const saveAnswerDraft = async (req, res, next) => {
+  try {
+    const project = await loadOwnedProject(req.params.projectId, req.teacher._id);
+    await ensureNotFinalized(project);
+    if (Number(req.body.version) !== project.__v) throw errorWithStatus('The project changed. Reload the answer key and retry.', 409);
+    const question = project.generatedQuestions.find((q) => String(q._id) === req.params.questionId && q.approved);
+    if (!question) throw errorWithStatus('Approved question not found.', 404);
+    const merged = {
+      correctAnswer: req.body.correctAnswer ?? question.correctAnswer,
+      modelAnswer: req.body.modelAnswer ?? question.modelAnswer,
+      markingCriteria: req.body.markingCriteria ?? question.markingCriteria,
+      acceptedAnswers: req.body.acceptedAnswers ?? question.acceptedAnswers ?? [],
+      explanation: req.body.explanation ?? question.explanation,
+    };
+    if (!Array.isArray(merged.markingCriteria) ||
+      merged.markingCriteria.some((c) => !c || typeof c !== 'object' || !Number.isFinite(Number(c.marks))) ||
+      !Array.isArray(merged.acceptedAnswers) ||
+      merged.acceptedAnswers.some((a) => typeof a !== 'string')) {
+      throw errorWithStatus('Marking criteria and alternatives must be arrays.', 400);
+    }
+    applyDraft(question, merged, 'teacher');
+    question.answerProvider = null;
+    const saved = await saveDraftVersion(project);
+    res.json({ success: true, draft: answerDraft(saved) });
+  } catch (err) { handleAnswerError(err, res, next); }
+};
+
+const approveAnswerDraft = async (req, res, next) => {
+  try {
+    const project = await loadOwnedProject(req.params.projectId, req.teacher._id);
+    await ensureNotFinalized(project);
+    if (Number(req.body.version) !== project.__v) throw errorWithStatus('The project changed. Reload the answer key and retry.', 409);
+    const question = project.generatedQuestions.find((q) => String(q._id) === req.params.questionId && q.approved);
+    if (!question) throw errorWithStatus('Approved question not found.', 404);
+    const errors = validateAnswer(question);
+    if (errors.length) throw errorWithStatus(errors.join('; '), 400);
+    if (question.answerStatus !== 'draft') throw errorWithStatus('Save an answer draft before approving it.', 400);
+    question.answerStatus = 'approved';
+    const saved = await saveDraftVersion(project);
+    res.json({ success: true, draft: answerDraft(saved) });
+  } catch (err) { handleAnswerError(err, res, next); }
+};
+
 // POST /api/sessions/finalize/:projectId
 const finalizeSession = async (req, res, next) => {
   try {
-    const { projectId } = req.params;
-    const project = await loadOwnedProject(projectId, req.teacher._id);
-
+    const project = await loadOwnedProject(req.params.projectId, req.teacher._id);
+    const existing = await ExamSession.findOne({ projectId: project._id });
+    if (existing) return res.status(200).json({ success: true, session: formatSession(existing), message: 'Existing finalized exam session returned.' });
     const approved = project.generatedQuestions.filter((q) => q.approved);
-    if (!approved.length) {
-      return res.status(400).json({
-        success: false,
-        error: 'No approved questions found. Approve at least one question before finalizing.',
-      });
+    if (!approved.length) throw errorWithStatus('No approved questions found.', 400);
+    const errors = validateAnswerKey(approved);
+    if (errors.length) throw errorWithStatus(`Answer key is incomplete: ${errors.join('; ')}`, 400);
+    if (approved.some((q) => q.answerStatus !== 'approved')) {
+      throw errorWithStatus('Every answer must be explicitly approved before finalization.', 400);
     }
-
-    const sourceDocuments = await collectSourceDocuments(project);
-
-    const examInfo = {
-      examTitle:       project.examInfo?.examTitle || project.title,
-      subject:         project.examInfo?.subject || project.subject || project.detectedSubject || '',
-      totalMarks:      project.examInfo?.totalMarks || approved.reduce((s, q) => s + (q.marks || 0), 0),
-      durationMinutes: project.examInfo?.durationMinutes || 90,
-    };
-
-    const approvedPayload = approved.map((q) => ({
-      _id:           q._id,
-      topicName:     q.topicName,
-      type:          q.type,
-      difficulty:    q.difficulty,
-      marks:         q.marks,
-      questionText:  q.questionText,
-      options:       q.options,
+    const questions = approved.map((q, index) => ({
+      sourceQuestionId: q._id,
+      questionNumber: index + 1,
+      topicName: q.topicName,
+      type: q.type,
+      difficulty: sanitizeDifficulty(q.difficulty),
+      marks: q.marks,
+      questionText: q.questionText,
+      options: q.options || [],
       correctAnswer: q.correctAnswer,
-      explanation:   q.explanation,
-      // Anchors answer retrieval to the passage the question came from.
-      sourceEvidence: q.sourceEvidence || '',
+      acceptedAnswers: q.acceptedAnswers || [],
+      answerSource: q.answerSource,
+      answerProvider: q.answerProvider,
+      modelAnswer: q.modelAnswer,
+      markingCriteria: q.markingCriteria,
+      markingScheme: q.markingScheme,
+      explanation: q.explanation,
     }));
-
-    let llmAnswers = [];
-    let provider = 'fallback-existing';
-
+    const dbSession = await mongoose.startSession();
+    let session;
     try {
-      const result = await generateModelAnswers(approvedPayload, sourceDocuments, examInfo);
-      llmAnswers = result.answers;
-      provider = result.provider;
-    } catch (llmErr) {
-      console.warn('[sessionController] LLM answer generation failed, using existing answers:', llmErr.message);
-      llmAnswers = buildFallbackAnswers(approvedPayload);
-      provider = 'fallback-existing';
-    }
-
-    const sessionQuestions = approvedPayload.map((q, i) => {
-      const llm = llmAnswers[i] || {};
-      // Guard: verify the LLM answer index matches the question (questionNumber should be i+1)
-      if (llm.questionNumber && llm.questionNumber !== i + 1) {
-        console.warn(
-          `[sessionController] Answer index mismatch at position ${i}: ` +
-          `expected questionNumber ${i + 1}, got ${llm.questionNumber}. ` +
-          `Using positional assignment — check LLM batch numbering.`
+      await dbSession.withTransaction(async () => {
+        const locked = await Project.findOneAndUpdate(
+          { _id: project._id, teacherId: project.teacherId, __v: project.__v, answerKeyFinalizedAt: null },
+          { $set: { answerKeyFinalizedAt: new Date() }, $inc: { __v: 1 } },
+          { new: true, session: dbSession }
         );
-      }
-      return {
-        sourceQuestionId: q._id,
-        questionNumber:   i + 1,
-        topicName:        q.topicName,
-        type:             q.type,
-        difficulty:       sanitizeDifficulty(q.difficulty),
-        marks:            q.marks,
-        questionText:     q.questionText,
-        options:          q.options || [],
-        correctAnswer:    llm.correctAnswer || q.correctAnswer || '',
-        modelAnswer:      llm.modelAnswer || q.correctAnswer || q.explanation || '',
-        markingCriteria:  enforceCriteriaForType(q.type, llm.markingCriteria || [], q.marks),
-        markingScheme:    llm.markingScheme
-          || criteriaToSchemeString(llm.markingCriteria)
-          || `Full marks (${q.marks}): accurate complete answer.`,
-        explanation:      llm.explanation || q.explanation || '',
-      };
-    });
-
-    console.log('[sessionController] Question-answer pairing check:');
-    sessionQuestions.forEach((sq) => {
-      console.log(
-        `  Q${sq.questionNumber} [${sq.type}]: "${sq.questionText?.slice(0, 50)}…" → answer: "${sq.correctAnswer?.slice(0, 40) || '(empty)'}"`
-      );
-    });
-
-    // Sync enriched answers back to approved project subdocuments
-    approved.forEach((q, i) => {
-      const sq = sessionQuestions[i];
-      q.correctAnswer = sq.correctAnswer;
-      q.modelAnswer   = sq.modelAnswer;
-      q.markingScheme = sq.markingScheme;
-      q.markingCriteria = sq.markingCriteria;
-      q.explanation   = sq.explanation;
-    });
-    project.status = 'approved';
-    await project.save();
-
-    const totalMarks = sessionQuestions.reduce((s, q) => s + (q.marks || 0), 0);
-
-    const session = await ExamSession.findOneAndUpdate(
-      { projectId: project._id },
-      {
-        projectId:       project._id,
-        teacherId:       req.teacher._id,
-        examTitle:       examInfo.examTitle,
-        subject:         examInfo.subject,
-        totalMarks,
-        durationMinutes: examInfo.durationMinutes,
-        questionCount:   sessionQuestions.length,
-        status:          'finalized',
-        questions:         sessionQuestions,
-        answerProvider:    provider,
-        finalizedAt:       new Date(),
-      },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-
-    console.log(`[sessionController] Session finalized — ${sessionQuestions.length} questions, provider: ${provider}`);
-
-    return res.status(200).json({
-      success: true,
-      session: formatSession(session),
-      message: `${sessionQuestions.length} approved question(s) saved with LLM model answers.`,
-    });
-  } catch (err) {
-    if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
-    next(err);
-  }
+        if (!locked) throw errorWithStatus('The project changed or was finalized. Reload and retry.', 409);
+        [session] = await ExamSession.create([{
+          projectId: project._id, teacherId: req.teacher._id,
+          examTitle: project.examInfo?.examTitle || project.title,
+          subject: project.examInfo?.subject || project.subject || project.detectedSubject || '',
+          totalMarks: questions.reduce((sum, q) => sum + Number(q.marks), 0),
+          durationMinutes: project.examInfo?.durationMinutes || 90,
+          questionCount: questions.length, status: 'finalized', questions,
+          answerProvider: 'teacher-approved', finalizedAt: new Date(),
+        }], { session: dbSession });
+      });
+    } finally { await dbSession.endSession(); }
+    res.status(200).json({ success: true, session: formatSession(session), message: 'Approved answer key finalized.' });
+  } catch (err) { handleAnswerError(err, res, next); }
 };
-
 // GET /api/sessions
 const listSessions = async (req, res, next) => {
   try {
@@ -331,6 +389,10 @@ const exportAnswerKey = async (req, res, next) => {
 
 module.exports = {
   finalizeSession,
+  getAnswerDraft,
+  generateAnswerDraft,
+  saveAnswerDraft,
+  approveAnswerDraft,
   listSessions,
   getSession,
   exportQuestionPaper,

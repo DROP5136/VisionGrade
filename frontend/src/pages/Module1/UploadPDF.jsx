@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { UploadCloud, FileText, X, CheckCircle2, ArrowRight, ArrowLeft, AlertCircle, Loader2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -13,6 +13,8 @@ import StatusBadge   from '../../components/common/StatusBadge';
 import { useAppStore } from '../../store/useAppStore';
 import { StepGuard } from '../../hooks/useWorkflow';
 import { PAGE_BG } from '../../utils/theme';
+import { configApi, describeApiError } from '../../services/api';
+import { validateSelectedFile } from '../../utils/uploadValidation';
 
 const M1_STEPS = ['Exam Details', 'Upload PDFs', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
 
@@ -35,23 +37,37 @@ export default function UploadPDF() {
   // Local state for staged files (before upload)
   const [stagedFiles, setStagedFiles]   = useState([]);
   const [uploadError, setUploadError]   = useState(null);
+  const [uploadLimits, setUploadLimits] = useState(null);
+
+  useEffect(() => {
+    configApi.getLimits().then((value) => setUploadLimits(value.coursePdf))
+      .catch((err) => setUploadError(describeApiError(err, 'Could not load upload limits.')));
+  }, []);
   const [isDragging, setIsDragging]     = useState(false);
 
   const isUploading  = loadingStates.uploading;
   const isProcessing = isUploading || topicsLoading;
 
   // ── File selection ────────────────────────────────────────────────────────
-  const handleFiles = (incoming) => {
-    const pdfs = Array.from(incoming).filter((f) => f.type === 'application/pdf');
-    if (pdfs.length === 0) {
-      setUploadError('Only PDF files are supported.');
+  const handleFiles = async (incoming) => {
+    if (!uploadLimits) { setUploadError('Upload limits are loading. Retry shortly.'); return; }
+    const files = Array.from(incoming);
+    for (const file of files) {
+      const error = await validateSelectedFile(file, ['PDF'], uploadLimits.maxFileMB);
+      if (error) { setUploadError(error); return; }
+    }
+    const existing = new Set(stagedFiles.map((file) => file.name));
+    const next = [...stagedFiles, ...files.filter((file) => !existing.has(file.name))];
+    if (next.length > uploadLimits.maxFiles) {
+      setUploadError(`Select at most ${uploadLimits.maxFiles} PDFs.`);
+      return;
+    }
+    if (next.reduce((sum, file) => sum + file.size, 0) > uploadLimits.maxUploadMB * 1024 * 1024) {
+      setUploadError(`Combined PDFs must be at most ${uploadLimits.maxUploadMB} MB.`);
       return;
     }
     setUploadError(null);
-    setStagedFiles((prev) => {
-      const existing = new Set(prev.map((f) => f.name));
-      return [...prev, ...pdfs.filter((f) => !existing.has(f.name))];
-    });
+    setStagedFiles(next);
   };
 
   const removeStagedFile = (name) =>
@@ -66,6 +82,7 @@ export default function UploadPDF() {
 
   // ── Upload + detect topics ────────────────────────────────────────────────
   const handleContinue = async () => {
+    if (!uploadLimits) { setUploadError('Upload limits are unavailable. Reload the page.'); return; }
     if (stagedFiles.length === 0 && !projectId) {
       setUploadError('Please select at least one PDF to upload.');
       return;
@@ -139,7 +156,7 @@ export default function UploadPDF() {
                       <UploadCloud className="mx-auto h-10 w-10 text-blue-600/50" />
                     </motion.div>
                     <p className="mt-4 text-sm font-semibold text-slate-900">Drop PDF files here to upload</p>
-                    <p className="mt-1.5 text-xs text-slate-500">or click to browse — PDF only, max 50MB per file</p>
+                    <p className="mt-1.5 text-xs text-slate-500">or click to browse — PDF only, max {uploadLimits?.maxFileMB ?? '…'} MB per file, {uploadLimits?.maxFiles ?? '…'} files total</p>
                     <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100">
                       <FileText className="h-4 w-4" />
                       Browse Files
@@ -178,7 +195,7 @@ export default function UploadPDF() {
                   {/* Format badges */}
                   <div className="mt-4 flex flex-wrap gap-2">
                     <StatusBadge tone="success" dot>PDF Supported</StatusBadge>
-                    <StatusBadge tone="info" dot>Max 50MB / file</StatusBadge>
+                    <StatusBadge tone="info" dot>Max {uploadLimits?.maxFileMB ?? '…'} MB / file</StatusBadge>
                     <StatusBadge tone="neutral">Multi-file Upload</StatusBadge>
                   </div>
                 </Card>

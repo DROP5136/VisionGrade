@@ -19,10 +19,9 @@ const {
   sleep,
 } = require('../utils/llmUtils');
 const {
-  normalizeCriteria,
   criteriaToSchemeString,
-  enforceCriteriaForType,
 } = require('../utils/markingCriteria');
+const { validateAnswer } = require('../utils/answerKey');
 const {
   buildCorpus,
   retrieve,
@@ -92,7 +91,7 @@ Return ONLY valid JSON:
 {
   "answers": [
     {
-      "questionNumber": <integer matching input>,
+      "sourceQuestionId": "<exact question ID from input>",
       "correctAnswer": "<string>",
       "modelAnswer": "<string>",
       "markingCriteria": [
@@ -137,7 +136,7 @@ const buildUserPrompt = (batchQuestions, corpus, examInfo, startIndex = 0) => {
       ? formatEvidenceBlock(evidence, `Q${globalNum}-E`)
       : '(No excerpt could be retrieved for this question. Answer only as far as the question itself supports.)';
 
-    return `Q${globalNum} [${q.type}, ${q.difficulty}, ${q.marks} marks, Topic: ${q.topicName}]
+    return `Q${globalNum} [ID: ${q._id}, ${q.type}, ${q.difficulty}, ${q.marks} marks, Topic: ${q.topicName}]
   Text: ${q.questionText}${opts}
   Existing answer hint: ${q.correctAnswer || '(none)'}
 
@@ -156,53 +155,37 @@ ${questionsBlock}`;
 
 const parseAnswerResponse = (raw, batchQuestions, startIndex) => {
   const parsed = parseJsonFromLlm(raw);
-
-  if (!Array.isArray(parsed.answers)) {
-    throw new Error('LLM response missing "answers" array');
+  if (!Array.isArray(parsed.answers)) throw new Error('LLM response missing "answers" array');
+  if (parsed.answers.length !== batchQuestions.length) throw new Error('LLM returned an incomplete answer batch');
+  const expected = new Map(batchQuestions.map((q) => [String(q._id), q]));
+  const seen = new Set();
+  for (const answer of parsed.answers) {
+    const id = String(answer?.sourceQuestionId || '');
+    if (!expected.has(id)) throw new Error(`LLM returned an unknown question ID: ${id}`);
+    if (seen.has(id)) throw new Error(`LLM returned a duplicate question ID: ${id}`);
+    seen.add(id);
+    const question = expected.get(id);
+    if (['MCQ', 'FillInTheBlanks'].includes(question.type) && !String(answer.correctAnswer || '').trim()) {
+      throw new Error(`${id}: objective answer key is missing`);
+    }
+    if (!Array.isArray(answer.markingCriteria)) throw new Error(`${id}: marking criteria are missing`);
+    const errors = validateAnswer({ ...question, ...answer, _id: id });
+    if (errors.length) throw new Error(errors.join('; '));
   }
-
-  // Build two lookup maps:
-  //  1. byGlobalNum – keyed by the global question number the LLM was asked to use
-  //  2. byLocalNum  – keyed by the local (1-based) position within this batch,
-  //                   as a fallback for when the LLM ignores the startIndex offset
-  //                   and returns answers numbered 1..N regardless.
-  const byGlobalNum = new Map(
-    parsed.answers.map((a) => [Number(a.questionNumber), a])
-  );
-  const byLocalNum = new Map(
-    parsed.answers.map((a, idx) => [idx + 1, a])
-  );
-
-  const merged = [];
-  for (let i = 0; i < batchQuestions.length; i++) {
-    const globalNum = startIndex + i + 1;
-    const localNum  = i + 1;
-    // Prefer an exact global-number match; fall back to local position
-    const llm = byGlobalNum.get(globalNum) || byLocalNum.get(localNum) || {};
-    const maxMarks = Number(batchQuestions[i].marks) || 0;
-    const type = batchQuestions[i].type;
-
-    // Guardrail independent of the prompt: MCQ/FillInTheBlanks are always
-    // all-or-nothing, no matter how many (or few) criteria points the LLM
-    // actually returned — collapse to exactly one entry worth full marks.
-    const markingCriteria = enforceCriteriaForType(
-      type,
-      normalizeCriteria(llm.markingCriteria?.length ? llm.markingCriteria : llm.markingScheme, maxMarks),
-      maxMarks
-    );
-    merged.push({
-      questionNumber: globalNum,
-      correctAnswer:  llm.correctAnswer  || '',
-      modelAnswer:    llm.modelAnswer    || '',
-      markingCriteria,
-      markingScheme:  llm.markingScheme || criteriaToSchemeString(markingCriteria) || '',
-      explanation:    llm.explanation    || '',
-    });
-  }
-
-  return merged;
+  return batchQuestions.map((q, i) => {
+    const answer = parsed.answers.find((item) => String(item.sourceQuestionId) === String(q._id));
+    return {
+      sourceQuestionId: String(q._id),
+      questionNumber: startIndex + i + 1,
+      correctAnswer: answer.correctAnswer,
+      modelAnswer: answer.modelAnswer,
+      markingCriteria: answer.markingCriteria,
+      markingScheme: criteriaToSchemeString(answer.markingCriteria),
+      explanation: answer.explanation || '',
+      acceptedAnswers: answer.acceptedAnswers || [],
+    };
+  });
 };
-
 const callGroq = async (batchQuestions, corpus, examInfo, startIndex) => {
   const groq = getGroq();
   const messages = [
@@ -382,4 +365,4 @@ const generateModelAnswers = async (approvedQuestions, documents, examInfo) => {
   return { answers: allAnswers, provider };
 };
 
-module.exports = { generateModelAnswers };
+module.exports = { generateModelAnswers, parseAnswerResponse };

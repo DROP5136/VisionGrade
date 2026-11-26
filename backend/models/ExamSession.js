@@ -19,6 +19,9 @@ const sessionQuestionSchema = new mongoose.Schema({
     point: { type: String },
     marks: { type: Number },
   }],
+  acceptedAnswers: [{ type: String }],
+  answerSource: { type: String },
+  answerProvider: { type: String },
   explanation:    { type: String },
 }, { _id: true });
 

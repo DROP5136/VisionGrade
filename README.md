@@ -11,9 +11,9 @@ Scoring does **not** use OCR. Module 2 stores the sheet on Cloudinary and a visi
 
 ### Module 1 — Generate
 
-Exam details → upload syllabus PDFs → topics and weightage → generate questions → review → export / finalize.
+Exam details → upload syllabus PDFs → set topic budgets → generate and review questions → generate or edit answer drafts → approve each answer → finalize and export.
 
-Finalizing stores model answers and `markingCriteria` on each question:
+The teacher approves each model answer and its `markingCriteria` before finalization:
 
 ```json
 { "point": "Definition of a stack", "marks": 1 }
@@ -61,22 +61,24 @@ git checkout module2-vision-scoring
 ```bash
 cd backend
 npm install
-cp .env.example .env   # fill in secrets
+cp .env.example .env   # fill in your own credentials; do not commit this file
 npm run dev            # http://localhost:5001
 ```
 
-Required in `backend/.env`:
+Backend settings in `backend/.env`:
 
-| Variable | Purpose |
-|----------|---------|
-| `PORT` | Use `5001` on macOS |
-| `CLIENT_URL` | `http://localhost:5173` |
-| `MONGO_URI` | MongoDB Atlas connection string |
-| `DB_NAME` | `vision_grade` |
-| `GROQ_API_KEY` | Question generation + Module 2 fallback scoring |
-| `GEMINI_API_KEY` | Sheet scoring (primary, required for Module 2) |
-| `CLOUDINARY_*` | PDF / image storage |
-| `JWT_SECRET` | Teacher auth |
+| Variable | Required | Purpose |
+|----------|----------|---------|
+| `PORT` | No | Defaults to `5001` |
+| `CLIENT_URL` | No | Defaults to `http://localhost:5173` |
+| `MONGO_URI` | Yes | MongoDB connection string |
+| `DB_NAME` | No | Defaults to `vision_grade` |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Yes | PDF / image storage |
+| `JWT_SECRET` | Yes | Teacher auth |
+
+Cloudinary requires `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`. `GROQ_API_KEY`, `GEMINI_API_KEY`, and `OPENROUTER_API_KEY` are optional at startup, but question generation and sheet scoring require a working configured provider. The backend exits with missing variable names if required configuration is absent; it does not print secret values.
+
+`MAX_FILE_SIZE_MB` must be 1–10 (default 10). Course uploads accept at most 10 PDFs and 30 MB combined, or 10 times the configured file size if that is smaller; each PDF is limited to 200 pages. Answer sheets accept PDF, JPEG, PNG, or WebP up to the configured per-file size. PDF fallback scoring supports at most 10 pages. The frontend reads these limits from `GET /api/health/limits`. Set `LLM_BATCH_PAUSE_MS=0` to disable the inter-batch pause.
 
 ### Frontend
 
@@ -87,6 +89,8 @@ cp .env.example .env   # VITE_API_BASE_URL=http://localhost:5001/api
 npm run dev            # http://localhost:5173
 ```
 
+In PowerShell, use `Copy-Item .env.example .env` in place of `cp`. If `.env` already exists, edit its nonsecret settings rather than overwriting credentials. Restart Vite after changing `VITE_API_BASE_URL`. Confirm `http://localhost:5001/api/health` reports MongoDB connected before registration.
+
 On macOS, if Vite fails with `EACCES`:
 
 ```bash
@@ -95,14 +99,11 @@ chmod +x node_modules/.bin/vite
 
 ## Scoring behaviour
 
-1. Teacher finalizes the paper so questions have `markingCriteria`.
+1. Teacher reviews and approves every model answer and marking criterion, then finalizes the paper.
 2. Teacher uploads a student sheet. The file is stored on Cloudinary; no OCR is run.
-3. **Score this student** (or **Score remaining**) downloads the Cloudinary file and sends the image plus criteria to Gemini vision.
-4. If Gemini vision fails (rate limit, outage, model access), the backend falls back to a vision-capable Groq model (`GROQ_VISION_MODEL`) with the same image and criteria. Scoring is LLM-only end to end — there is no OCR or keyword-matching fallback.
-5. If the sheet image can't be downloaded, or both vision LLMs fail, the sheet is left unscored with a descriptive error so the teacher can retry.
-
-Re-finalize older papers if they only have a free-text `markingScheme` and you want structured criteria stored on the session.
-
+3. **Score this student** (or **Score remaining**) downloads the Cloudinary file and sends the image or PDF with the criteria to Gemini vision.
+4. If Gemini fails on a PDF, the backend renders every supported page and sends the ordered images to Groq vision, then OpenRouter vision if configured. Scoring is LLM-only; no OCR or keyword-only fallback is used.
+5. If media retrieval, full-page rendering, or all configured providers fail, the sheet remains unscored with an explicit error.
 ## API (Module 2)
 
 All routes except health require a teacher JWT.

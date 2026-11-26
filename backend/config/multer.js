@@ -1,41 +1,47 @@
 const multer = require('multer');
+const path = require('path');
+const os = require('os');
+const fs = require('fs');
+const { randomUUID } = require('crypto');
+const { limits } = require('./runtime');
 
-const storage = multer.memoryStorage();
+const courseStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    const directory = path.join(os.tmpdir(), 'vg_course_uploads');
+    try { fs.mkdirSync(directory, { recursive: true }); cb(null, directory); }
+    catch (err) { cb(err); }
+  },
+  filename: (_req, _file, cb) => cb(null, randomUUID()),
+});
 
-const fileFilter = (req, file, cb) => {
-  const allowedMimes = [
-    'application/pdf',
-    'image/jpeg',
-    'image/jpg',
-    'image/png',
-    'image/webp',
-  ];
-  if (allowedMimes.includes(file.mimetype)) {
+const uploadPDF = multer({
+  storage: courseStorage,
+  limits: { fileSize: limits.maxCoursePdfBytes, files: limits.maxCoursePdfFiles },
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype !== 'application/pdf' || path.extname(file.originalname).toLowerCase() !== '.pdf') {
+      return cb(Object.assign(new Error('Course documents must be PDF files.'), { statusCode: 415 }));
+    }
     cb(null, true);
-  } else {
-    cb(new Error(`Unsupported file type: ${file.mimetype}`), false);
-  }
-};
-
-const MAX_MB = parseInt(process.env.MAX_FILE_SIZE_MB || '50');
-const opts = { storage, fileFilter, limits: { fileSize: MAX_MB * 1024 * 1024 } };
-
-// Accepts both 'pdf' and 'pdfs' field names, max 10 files
-const uploadPDF = multer(opts).fields([
-  { name: 'pdf', maxCount: 10 },
-  { name: 'pdfs', maxCount: 10 },
+  },
+}).fields([
+  { name: 'pdf', maxCount: limits.maxCoursePdfFiles },
+  { name: 'pdfs', maxCount: limits.maxCoursePdfFiles },
 ]);
 
-const uploadSheets = multer(opts).array('sheets', 50);
-
-const uploadPDFAsync = (req, res) =>
-  new Promise((resolve, reject) => {
-    uploadPDF(req, res, (err) => (err ? reject(err) : resolve()));
+let activeCourseUploads = 0;
+const uploadPDFAsync = (req, res) => new Promise((resolve, reject) => {
+  if (activeCourseUploads >= limits.maxConcurrentCourseUploads) {
+    return reject(Object.assign(new Error('Course upload capacity is busy. Retry shortly.'), { statusCode: 503 }));
+  }
+  activeCourseUploads += 1;
+  let released = false;
+  req.releaseCourseUpload = () => {
+    if (!released) { activeCourseUploads -= 1; released = true; }
+  };
+  uploadPDF(req, res, (err) => {
+    if (err) { req.releaseCourseUpload(); reject(err); }
+    else resolve();
   });
+});
 
-const uploadSheetsAsync = (req, res) =>
-  new Promise((resolve, reject) => {
-    uploadSheets(req, res, (err) => (err ? reject(err) : resolve()));
-  });
-
-module.exports = { uploadPDFAsync, uploadSheetsAsync };
+module.exports = { uploadPDFAsync };

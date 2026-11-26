@@ -6,6 +6,7 @@ const teacherSchema = new mongoose.Schema({
     type: String,
     required: [true, 'Name is required'],
     trim: true,
+    maxlength: 120,
   },
   email: {
     type: String,
@@ -13,13 +14,17 @@ const teacherSchema = new mongoose.Schema({
     unique: true,
     lowercase: true,
     trim: true,
+    maxlength: 254,
+    match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
   },
   password: {
     type: String,
     required: [true, 'Password is required'],
     minlength: [6, 'Password must be at least 6 characters'],
+    validate: { validator: (value) => Buffer.byteLength(value, 'utf8') <= 72,
+      message: 'Password must be at most 72 bytes' },
   },
-  department: { type: String, trim: true },
+  department: { type: String, trim: true, maxlength: 120 },
   institution: { type: String, default: 'Thapar Institute of Engineering & Technology' },
 }, { timestamps: true });
 

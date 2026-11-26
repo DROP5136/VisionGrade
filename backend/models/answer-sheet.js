@@ -30,10 +30,12 @@ const answerSheetSchema = new mongoose.Schema({
   fileUrl:          { type: String, default: '' },
   filePublicId:     { type: String, default: '' },
   fileResourceType: { type: String, default: '' },
+  evaluationRunId: { type: String, default: null },
+  evaluationLeaseUntil: { type: Date, default: null },
 
   status: {
     type: String,
-    enum: ['uploaded', 'evaluated'],
+    enum: ['uploaded', 'evaluating', 'evaluated'],
     default: 'uploaded',
   },
 }, { timestamps: true });

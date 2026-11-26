@@ -54,77 +54,63 @@ const resolveDifficulty = (topicDifficulty, slotIndex, marks = 1) => {
  * @returns {{ assignments: Array, warnings: string[], totalQuestions: number }}
  */
 const buildQuestionPlan = (examInfo, topics = []) => {
-  const slots = expandSlots(examInfo?.questionTypes);
-  const warnings = [];
+  const { validateGenerationConfig } = require('./questionValidation');
+  validateGenerationConfig(examInfo, topics);
+  const slots = expandSlots(examInfo.questionTypes);
+  const remaining = topics.map((topic) => topic.marks);
+  const assignments = topics.map((topic) => ({ topic, questions: [] }));
+  const failed = new Set();
+  let explored = 0;
 
-  if (!topics.length || !slots.length) {
-    return { assignments: [], warnings, totalQuestions: 0 };
-  }
-
-  const buckets = topics.map((topic) => ({
-    topic,
-    remaining: Number(topic.marks) || 0,
-    slots: [],
-  }));
-
-  const leftovers = [];
-
-  for (const slot of slots) {
-    // Best fit: the tightest topic the question still fits into, so topics with
-    // large budgets stay available for the high-mark questions.
-    let best = null;
-    for (const bucket of buckets) {
-      if (bucket.remaining >= slot.marks && (!best || bucket.remaining < best.remaining)) {
-        best = bucket;
-      }
+  const place = (index) => {
+    if (index === slots.length) return remaining.every((marks) => marks === 0);
+    const state = `${index}:${remaining.join(',')}`;
+    if (failed.has(state)) return false;
+    if (++explored > 100_000) {
+      throw Object.assign(new Error('Topic allocation is too complex to verify. Reduce the number of questions or simplify the mark budgets.'), { statusCode: 422 });
     }
-    if (best) {
-      best.remaining -= slot.marks;
-      best.slots.push(slot);
-    } else {
-      leftovers.push(slot);
+    const slot = slots[index];
+    const candidates = remaining.map((marks, topicIndex) => ({ marks, topicIndex }))
+      .filter((candidate) => candidate.marks >= slot.marks)
+      .sort((a, b) => a.marks - b.marks);
+    const triedBalances = new Set();
+    for (const { marks, topicIndex } of candidates) {
+      if (triedBalances.has(marks)) continue;
+      triedBalances.add(marks);
+      remaining[topicIndex] -= slot.marks;
+      assignments[topicIndex].questions.push(slot);
+      if (place(index + 1)) return true;
+      assignments[topicIndex].questions.pop();
+      remaining[topicIndex] += slot.marks;
     }
-  }
-
-  // Never drop a question the teacher asked for: place any remainder on the
-  // topic with the most headroom and flag the overflow.
-  if (leftovers.length) {
-    warnings.push(
-      `${leftovers.length} question(s) could not be packed into the per-topic mark budgets exactly; ` +
-      'they were assigned to the topics with the most remaining capacity.'
-    );
-    for (const slot of leftovers) {
-      const target = buckets.reduce((a, b) => (b.remaining > a.remaining ? b : a), buckets[0]);
-      target.remaining -= slot.marks;
-      target.slots.push(slot);
-    }
-  }
-
-  const assignments = buckets
-    .filter((bucket) => bucket.slots.length)
-    .map((bucket) => ({
-      topic: bucket.topic,
-      questions: bucket.slots
-        .sort((a, b) => typeRank(a.type) - typeRank(b.type) || a.marks - b.marks)
-        .map((slot, i) => ({
-          type: slot.type,
-          marks: slot.marks,
-          difficulty: resolveDifficulty(bucket.topic.difficulty, i, slot.marks),
-        })),
-    }));
-
-  const emptyTopics = buckets.filter((b) => !b.slots.length).map((b) => b.topic.topicName);
-  if (emptyTopics.length) {
-    warnings.push(`No questions fit these topics' allocated marks: ${emptyTopics.join(', ')}.`);
+    failed.add(state);
+    return false;
+  };
+  if (!place(0)) {
+    throw Object.assign(new Error('The requested question marks cannot fit the topic budgets exactly. Adjust topic allocations or question counts.'), { statusCode: 422 });
   }
 
   return {
-    assignments,
-    warnings,
-    totalQuestions: assignments.reduce((sum, a) => sum + a.questions.length, 0),
+    assignments: assignments.map((entry) => ({
+      topic: entry.topic,
+      questions: entry.questions
+        .sort((a, b) => typeRank(a.type) - typeRank(b.type) || a.marks - b.marks)
+        .map((slot, index) => ({
+          type: slot.type,
+          marks: slot.marks,
+          difficulty: resolveDifficulty(entry.topic.difficulty, index, slot.marks),
+        })),
+    })),
+    warnings: [],
+    totalQuestions: slots.length,
   };
 };
 
+const assertCompletePaper = (plan, collected) => {
+  if (collected.length !== plan.totalQuestions || collected.some((item) => !item.question?.questionText)) {
+    throw Object.assign(new Error('The question provider returned an incomplete paper. No questions were saved; please retry generation.'), { statusCode: 502 });
+  }
+};
 /**
  * Group the plan into LLM calls. Each batch stays small in both questions and
  * topics so every topic's excerpts get real room in the prompt.
@@ -168,6 +154,7 @@ const batchPlan = (assignments) => {
 
 module.exports = {
   buildQuestionPlan,
+  assertCompletePaper,
   batchPlan,
   TYPE_ORDER,
   typeRank,

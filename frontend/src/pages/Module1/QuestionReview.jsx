@@ -149,8 +149,7 @@ export default function QuestionReview() {
 
   const handleFinalize = async () => {
     if (!projectId || approved === 0) return;
-    const session = await finalizeExamSession(projectId);
-    if (session?.id) navigate(`/session/${session.id}`);
+    navigate('/module1/answer-key');
   };
 
   const handleEditSave = async (payload) => {
@@ -397,7 +396,7 @@ export default function QuestionReview() {
                   </div>
 
                   <p className="mt-4 text-[10px] leading-5 text-slate-500">
-                    Approve questions, then finalize to send them to the LLM for model answers and save as an exam session.
+                    Approve questions, then review and approve their model answers before finalizing.
                   </p>
                   {approved > 0 && (
                     <Button
@@ -406,7 +405,7 @@ export default function QuestionReview() {
                       disabled={finalizeLoading || !projectId}
                       icon={finalizeLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                     >
-                      {finalizeLoading ? 'Generating answers…' : `Finalize ${approved} Approved Question(s)`}
+                      {finalizeLoading ? 'Opening review...' : `Review Answers for ${approved} Question(s)`}
                     </Button>
                   )}
                 </Card>

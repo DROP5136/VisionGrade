@@ -30,6 +30,10 @@ const generatedQuestionSchema = new mongoose.Schema({
     point: { type: String },
     marks: { type: Number },
   }],
+  acceptedAnswers: [{ type: String }],
+  answerStatus: { type: String, enum: ['pending', 'draft', 'approved'], default: 'pending' },
+  answerSource: { type: String, enum: ['generated', 'teacher'], default: null },
+  answerProvider: { type: String, default: null },
   approved:     { type: Boolean, default: false },
 
   // Provenance — the passage in the uploaded PDF this question was written from.
@@ -88,12 +92,13 @@ const projectSchema = new mongoose.Schema({
 
   // Which LLM provider generated the questions
   generationProvider: { type: String, default: null },
+  answerKeyFinalizedAt: { type: Date, default: null },
 
   status: {
     type: String,
     enum: ['uploaded', 'topics_detected', 'paper_generated', 'approved'],
     default: 'uploaded',
   },
-}, { timestamps: true });
+}, { timestamps: true, optimisticConcurrency: true });
 
 module.exports = mongoose.model('Project', projectSchema);

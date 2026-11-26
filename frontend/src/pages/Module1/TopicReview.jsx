@@ -173,7 +173,7 @@ export default function TopicReview() {
                 </div>
                 <div className="flex items-center gap-3">
                   <input
-                    type="number" min="10" max="500"
+                    type="number" min="1" max="500"
                     value={examInfo.totalMarks}
                     onChange={(e) => setExamInfo({ totalMarks: Number(e.target.value) })}
                     className="w-24 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xl font-black text-center text-slate-900 outline-none focus:border-blue-400/40 transition"
@@ -289,7 +289,7 @@ export default function TopicReview() {
                                   <div className="flex items-center justify-between">
                                     <span className="text-xs text-slate-500">Total Marks</span>
                                     <input
-                                      type="number" min="0" max="200"
+                                      type="number" min="1" max="500"
                                       value={topic.marks || 0}
                                       onChange={(e) => updateTopicConfig(topic.id, { marks: Number(e.target.value) })}
                                       className="w-20 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-right text-sm font-bold text-slate-900 outline-none focus:border-blue-400/40"

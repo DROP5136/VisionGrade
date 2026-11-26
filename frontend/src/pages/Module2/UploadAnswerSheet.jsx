@@ -3,7 +3,7 @@
  * Store the sheet on Cloudinary, then score from the photo with a vision LLM (no OCR).
  */
 
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useNavigate }                   from 'react-router-dom';
 import { motion, AnimatePresence }       from 'framer-motion';
 import {
@@ -23,6 +23,8 @@ import EmptyState    from '../../components/common/EmptyState';
 import { useAppStore } from '../../store/useAppStore';
 import { ocrApi }    from '../../services/api';
 import { PAGE_BG }   from '../../utils/theme';
+import { configApi, describeApiError } from '../../services/api';
+import { validateSelectedFile } from '../../utils/uploadValidation';
 
 const M2_STEPS = ['Select Exam', 'Upload Sheets', 'Review', 'Results'];
 
@@ -30,9 +32,6 @@ const STATUS_TONE = {
   Evaluated: 'success', Exported: 'success',
   Evaluating: 'warning', Generated: 'info', Draft: 'neutral',
 };
-
-const MAX_FILE_MB = 50;
-const ACCEPTED_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/tiff'];
 
 export default function UploadAnswerSheet() {
   const navigate = useNavigate();
@@ -56,6 +55,12 @@ export default function UploadAnswerSheet() {
   // 'idle' | 'uploading' | 'done' | 'error'
   const [status, setStatus]   = useState('idle');
   const [errorMsg, setErrorMsg] = useState('');
+  const [uploadLimits, setUploadLimits] = useState(null);
+
+  useEffect(() => {
+    configApi.getLimits().then((value) => setUploadLimits(value.answerSheet))
+      .catch((err) => setErrorMsg(describeApiError(err, 'Could not load upload limits.')));
+  }, []);
 
   const fileInputRef = useRef(null);
   const selectedSession = examSessions.find((s) => s.id === selectedSessionId) ?? null;
@@ -69,17 +74,8 @@ export default function UploadAnswerSheet() {
   }, [selectedSessionId, loadAnswerSheets]);
 
   // ── File helpers ─────────────────────────────────────────────────────────────
-  const validateFile = (f) => {
-    if (!f) return 'No file selected.';
-    if (!ACCEPTED_TYPES.includes(f.type) && !f.name.toLowerCase().endsWith('.pdf')) {
-      return 'Upload a PDF or image (JPEG, PNG, WebP, TIFF).';
-    }
-    if (f.size > MAX_FILE_MB * 1024 * 1024) return `File exceeds ${MAX_FILE_MB} MB limit.`;
-    return null;
-  };
-
-  const pickFile = (f) => {
-    const err = validateFile(f);
+  const pickFile = async (f) => {
+    const err = await validateSelectedFile(f, uploadLimits?.formats || [], uploadLimits?.maxFileMB);
     if (err) { setErrorMsg(err); return; }
     setFile(f);
     setErrorMsg('');
@@ -88,15 +84,16 @@ export default function UploadAnswerSheet() {
 
   const onInputChange = (e) => { if (e.target.files?.[0]) pickFile(e.target.files[0]); };
 
-  const onDrop = useCallback((e) => {
+  const onDrop = (e) => {
     e.preventDefault();
     setIsDragging(false);
     const dropped = e.dataTransfer.files?.[0];
     if (dropped) pickFile(dropped);
-  }, []);
+  };
 
   // ── Submit ────────────────────────────────────────────────────────────────────
   const handleSubmit = async () => {
+    if (!uploadLimits) { setErrorMsg('Upload limits are unavailable. Reload the page.'); return; }
     if (!file) { setErrorMsg('Please select a PDF or image file.'); return; }
     if (!rollNumber.trim()) { setErrorMsg('Roll number is required.'); return; }
     if (!selectedSessionId) { setErrorMsg('Select an exam session first.'); return; }
@@ -115,9 +112,12 @@ export default function UploadAnswerSheet() {
       const resp = await ocrApi.extract(form, (pct) => {
         setUploadPct(pct);
       });
+      if (!resp.success || !resp.data?.answerSheetId) {
+        throw new Error('The answer sheet was not saved. Please retry the upload.');
+      }
 
       setStatus('done');
-      if (resp.data?.answerSheetId) setCurrentAnswerSheet(resp.data.answerSheetId);
+      setCurrentAnswerSheet(resp.data.answerSheetId);
       await loadAnswerSheets(selectedSessionId);
       navigate('/module2/mapping');
 
@@ -363,7 +363,7 @@ export default function UploadAnswerSheet() {
                       <p className="mt-3 text-sm font-semibold text-slate-900">
                         Drop the answer sheet here
                       </p>
-                      <p className="mt-1 text-xs text-slate-500">or click to browse · max {MAX_FILE_MB} MB</p>
+                      <p className="mt-1 text-xs text-slate-500">or click to browse · max {uploadLimits?.maxFileMB ?? '…'} MB</p>
                     </>
                   )}
 
@@ -377,7 +377,7 @@ export default function UploadAnswerSheet() {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="application/pdf,image/jpeg,image/png,image/webp,image/tiff"
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
                   className="hidden"
                   onChange={onInputChange}
                 />
@@ -416,7 +416,7 @@ export default function UploadAnswerSheet() {
 
                 <div className="mt-4 flex flex-wrap gap-2">
                   <StatusBadge tone="info" dot>PDF or image</StatusBadge>
-                  <StatusBadge tone="neutral">Max {MAX_FILE_MB} MB</StatusBadge>
+                  <StatusBadge tone="neutral">Max {uploadLimits?.maxFileMB ?? '…'} MB</StatusBadge>
                 </div>
               </Card>
             </div>

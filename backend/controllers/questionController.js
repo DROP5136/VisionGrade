@@ -1,8 +1,14 @@
 const { uploadPDFAsync } = require('../config/multer');
 const { uploadAndParsePDF } = require('../services/pdfService');
+const fs = require('fs/promises');
+const { limits } = require('../config/runtime');
+const { validateCoursePdf } = require('../utils/fileValidation');
 const Project = require('../models/Project');
+const ExamSession = require('../models/ExamSession');
 const SourceDocument = require('../models/sourceDocument');
+const cloudinary = require('../config/cloudinary');
 const { generateQuestions } = require('../services/questionGenerationService');
+const { buildQuestionPlan } = require('../utils/questionPlan');
 
 const VALID_TYPES = ['MCQ', 'ShortAnswer', 'MediumAnswer', 'LongAnswer', 'FillInTheBlanks'];
 const VALID_DIFFICULTY = ['Easy', 'Medium', 'Hard'];
@@ -26,6 +32,8 @@ const formatQuestion = (q) => ({
   modelAnswer:   q.modelAnswer || '',
   markingScheme: q.markingScheme || '',
   markingCriteria: q.markingCriteria || [],
+  acceptedAnswers: q.acceptedAnswers || [],
+  answerStatus: q.answerStatus || 'pending',
   approved:      q.approved ?? false,
   sourceEvidence: q.sourceEvidence || '',
   sourceFile:     q.sourceFile || '',
@@ -62,7 +70,7 @@ const enrichTopics = (topics, project) => {
   });
 };
 
-const loadOwnedProject = async (projectId, teacherId) => {
+const loadOwnedProject = async (projectId, teacherId, editable = false) => {
   const project = await Project.findById(projectId);
   if (!project) {
     const err = new Error('Project not found');
@@ -74,7 +82,20 @@ const loadOwnedProject = async (projectId, teacherId) => {
     err.statusCode = 403;
     throw err;
   }
+  if (editable && (project.answerKeyFinalizedAt || await ExamSession.exists({ projectId: project._id }))) {
+    throw Object.assign(new Error('Finalized exam questions cannot be changed.'), { statusCode: 409 });
+  }
   return project;
+};
+
+const invalidateAnswer = (question) => {
+  question.modelAnswer = '';
+  question.markingScheme = '';
+  question.markingCriteria = [];
+  question.acceptedAnswers = [];
+  question.answerStatus = 'pending';
+  question.answerSource = null;
+  question.answerProvider = null;
 };
 
 const findQuestionIndex = (project, questionId) =>
@@ -127,6 +148,9 @@ const applyQuestionPatch = (question, body) => {
 // POST /api/questions/upload-pdfs
 // ─────────────────────────────────────────────────────────────────────────────
 const uploadPDFs = async (req, res, next) => {
+  let project = null;
+  const createdDocs = [];
+  const uploadedAssets = [];
   try {
     await uploadPDFAsync(req, res);
 
@@ -134,44 +158,61 @@ const uploadPDFs = async (req, res, next) => {
     if (!files || files.length === 0) {
       return res.status(400).json({ success: false, error: 'No PDF files provided' });
     }
+    if (files.length > limits.maxCoursePdfFiles) {
+      return res.status(413).json({ success: false, error: `Upload at most ${limits.maxCoursePdfFiles} course PDFs at once.` });
+    }
+    const totalBytes = files.reduce((sum, file) => sum + Number(file.size ?? file.buffer?.length ?? 0), 0);
+    if (totalBytes > limits.maxCourseUploadBytes) {
+      return res.status(413).json({ success: false, error: 'Course PDFs exceed the total upload size limit.' });
+    }
+    const checked = [];
+    for (const file of files) {
+      const buffer = file.buffer || await fs.readFile(file.path);
+      if (buffer.length > limits.maxCoursePdfBytes) {
+        return res.status(413).json({ success: false, error: `${file.originalname} exceeds the per-file size limit.` });
+      }
+      validateCoursePdf(buffer, file.originalname, file.mimetype);
+      checked.push({ file, buffer });
+    }
 
-    const project = await Project.create({
+    project = await Project.create({
       title:     req.body.title || 'Untitled Project',
       subject:   req.body.subject || '',
       teacherId: req.teacher._id,
       status:    'uploaded',
     });
 
-    const results = await Promise.all(
-      files.map(async (file) => {
-        const { url, publicId, extractedText, pages, pageCount } =
-          await uploadAndParsePDF(file.buffer, file.originalname);
+    const results = [];
+    for (const { file, buffer } of checked) {
+      const { url, publicId, resourceType, extractedText, pages, pageCount } =
+        await uploadAndParsePDF(buffer, file.originalname);
+      uploadedAssets.push({ publicId, resourceType });
 
-        const doc = await SourceDocument.create({
-          teacherId:     req.teacher._id,
-          projectId:     project._id,
-          filename:      file.originalname,
-          pdfUrl:        url,
-          publicId,
-          extractedText,
-          pages:         pages || [],
-          pageCount,
-          isSelected:    true,
-        });
+      const doc = await SourceDocument.create({
+        teacherId:     req.teacher._id,
+        projectId:     project._id,
+        filename:      file.originalname,
+        pdfUrl:        url,
+        publicId,
+        extractedText,
+        pages:         pages || [],
+        pageCount,
+        isSelected:    true,
+      });
+      createdDocs.push(doc._id);
 
-        const preview = extractedText
-          ? extractedText.substring(0, 200) + (extractedText.length > 200 ? '…' : '')
-          : '(no text extracted)';
+      const preview = extractedText
+        ? extractedText.substring(0, 200) + (extractedText.length > 200 ? '…' : '')
+        : '(no text extracted)';
 
-        return {
-          docId:                doc._id,
-          filename:             file.originalname,
-          pageCount,
-          pdfUrl:               url,
-          extractedTextPreview: preview,
-        };
-      })
-    );
+      results.push({
+        docId:                doc._id,
+        filename:             file.originalname,
+        pageCount,
+        pdfUrl:               url,
+        extractedTextPreview: preview,
+      });
+    }
 
     project.sourceDocs = results.map((r) => r.docId);
     await project.save();
@@ -183,7 +224,23 @@ const uploadPDFs = async (req, res, next) => {
       documents: results,
     });
   } catch (err) {
+    if (project) {
+      try {
+        await SourceDocument.deleteMany({ _id: { $in: createdDocs }, projectId: project._id });
+        await Project.deleteOne({ _id: project._id, status: 'uploaded' });
+      } catch (cleanupErr) {
+        console.error('[questionController] New upload records require cleanup:', project._id, cleanupErr.message);
+      }
+      for (const { publicId, resourceType } of uploadedAssets) {
+        try { await cloudinary.uploader.destroy(publicId, { resource_type: resourceType }); }
+        catch (cleanupErr) { console.error('[questionController] Uploaded PDF requires cleanup:', publicId, cleanupErr.message); }
+      }
+    }
     next(err);
+  } finally {
+    const files = [...(req.files?.pdf || []), ...(req.files?.pdfs || [])];
+    await Promise.allSettled(files.filter((file) => file.path).map((file) => fs.unlink(file.path)));
+    req.releaseCourseUpload?.();
   }
 };
 
@@ -197,14 +254,10 @@ const generateQuestionsHandler = async (req, res, next) => {
     if (!projectId) {
       return res.status(400).json({ success: false, error: 'projectId is required' });
     }
-    if (!examInfo?.examTitle || !examInfo?.totalMarks) {
-      return res.status(400).json({ success: false, error: 'examInfo.examTitle and examInfo.totalMarks are required' });
-    }
-    if (!Array.isArray(topics) || topics.length === 0) {
-      return res.status(400).json({ success: false, error: 'topics array is required and must not be empty' });
-    }
+    // Validate size and exact topic feasibility before database reads or provider calls.
+    buildQuestionPlan(examInfo, topics);
 
-    const project = await loadOwnedProject(projectId, req.teacher._id);
+    const project = await loadOwnedProject(projectId, req.teacher._id, true);
 
     const sourceDocuments = await loadSourceDocuments(project._id);
     if (!sourceDocuments.length) {
@@ -291,7 +344,7 @@ const getProjectQuestions = async (req, res, next) => {
 const addQuestionHandler = async (req, res, next) => {
   try {
     const { projectId } = req.params;
-    const project = await loadOwnedProject(projectId, req.teacher._id);
+    const project = await loadOwnedProject(projectId, req.teacher._id, true);
 
     const draft = {
       topicName:     req.body.topicName || 'General',
@@ -337,7 +390,7 @@ const addQuestionHandler = async (req, res, next) => {
 const updateQuestionHandler = async (req, res, next) => {
   try {
     const { projectId, questionId } = req.params;
-    const project = await loadOwnedProject(projectId, req.teacher._id);
+    const project = await loadOwnedProject(projectId, req.teacher._id, true);
 
     const qIndex = findQuestionIndex(project, questionId);
     if (qIndex === -1) {
@@ -350,6 +403,10 @@ const updateQuestionHandler = async (req, res, next) => {
       applyQuestionPatch(q, req.body);
     } catch (validationErr) {
       return res.status(validationErr.statusCode || 400).json({ success: false, error: validationErr.message });
+    }
+
+    if (['questionText', 'marks', 'type', 'options', 'correctAnswer', 'explanation'].some((key) => req.body[key] !== undefined)) {
+      invalidateAnswer(q);
     }
 
     if (req.body.approved === undefined && (
@@ -385,7 +442,7 @@ const updateQuestionHandler = async (req, res, next) => {
 const deleteQuestionHandler = async (req, res, next) => {
   try {
     const { projectId, questionId } = req.params;
-    const project = await loadOwnedProject(projectId, req.teacher._id);
+    const project = await loadOwnedProject(projectId, req.teacher._id, true);
 
     const qIndex = findQuestionIndex(project, questionId);
     if (qIndex === -1) {
@@ -419,7 +476,7 @@ const regenerateSingleHandler = async (req, res, next) => {
       return res.status(400).json({ success: false, error: 'projectId and questionId are required' });
     }
 
-    const project = await loadOwnedProject(projectId, req.teacher._id);
+    const project = await loadOwnedProject(projectId, req.teacher._id, true);
 
     const sourceDocuments = await loadSourceDocuments(project._id);
     if (!sourceDocuments.length) {
@@ -470,6 +527,7 @@ const regenerateSingleHandler = async (req, res, next) => {
     existing.grounded       = newQ.grounded ?? false;
     existing.groundingScore = newQ.groundingScore ?? 0;
     existing.approved       = false;
+    invalidateAnswer(existing);
 
     await project.save();
 
@@ -497,7 +555,7 @@ const approveSelectionHandler = async (req, res, next) => {
       return res.status(400).json({ success: false, error: 'questionIds must be an array' });
     }
 
-    const project = await loadOwnedProject(projectId, req.teacher._id);
+    const project = await loadOwnedProject(projectId, req.teacher._id, true);
     const idSet = new Set(questionIds.map(String));
 
     if (!idSet.size) {

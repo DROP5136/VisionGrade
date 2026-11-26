@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import Button from '../components/common/Button';
 import Card   from '../components/common/Card';
 import Input  from '../components/common/Input';
-import { authApi } from '../services/api';
+import { authApi, describeApiError } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
 
 export default function LoginPage() {
@@ -45,11 +45,7 @@ export default function LoginPage() {
 
       navigate('/dashboard');
     } catch (err) {
-      setError(
-        err?.response?.data?.error ||
-        err?.response?.data?.message ||
-        'Login failed. Please check your credentials.'
-      );
+      setError(describeApiError(err, 'Login failed.'));
     } finally {
       setLoading(false);
     }

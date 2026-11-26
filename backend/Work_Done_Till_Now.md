@@ -110,7 +110,7 @@ npm install
 npm run dev
 ```
 
-Server starts at `http://localhost:5000`
+Server starts at `http://localhost:5001`
 
 ---
 
@@ -193,7 +193,7 @@ Form fields:
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `pdf` or `pdfs` | File | One or more PDF files (max 10, max 50MB each) |
+| `pdf` or `pdfs` | File | One or more PDF files (max 10, max 10MB each and 30MB combined) |
 | `title` | Text | Project title |
 | `subject` | Text | Subject name |
 

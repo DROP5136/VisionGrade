@@ -1,9 +1,16 @@
 
 require('dotenv').config();
+const { validateStartupConfig } = require('./config/runtime');
+try {
+  validateStartupConfig();
+} catch (err) {
+  console.error(`Configuration error: ${err.message}`);
+  process.exit(1);
+}
 const app = require('./app');
 const connectDB = require('./config/db');
 
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5001;
 
 connectDB().then(() => {
   app.listen(PORT, () => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sparkles, Loader2, ArrowRight, ArrowLeft,
@@ -16,6 +16,7 @@ import ProgressBar   from '../../components/common/ProgressBar';
 import { useAppStore } from '../../store/useAppStore';
 import { StepGuard } from '../../hooks/useWorkflow';
 import { PAGE_BG } from '../../utils/theme';
+import { configApi, describeApiError } from '../../services/api';
 
 const M1_STEPS = ['Exam Details', 'Upload PDFs', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
 
@@ -64,6 +65,13 @@ export default function QuestionGeneration() {
   const [stageIdx, setStageIdx]   = useState(0);
   const [progress, setProgress]   = useState(0);
   const [done, setDone]           = useState(generatedQuestions.length > 0);
+  const [generationLimits, setGenerationLimits] = useState(null);
+  const [limitsError, setLimitsError] = useState('');
+
+  useEffect(() => {
+    configApi.getLimits().then((value) => setGenerationLimits(value.questionGeneration))
+      .catch((err) => setLimitsError(describeApiError(err, 'Could not load generation limits.')));
+  }, []);
 
   // Derived
   const selectedTopics  = topics.filter((t) => t.isSelected);
@@ -78,6 +86,19 @@ export default function QuestionGeneration() {
   );
 
   const isMarksValid = totalQuestionMarks === examInfo.totalMarks;
+  const blueprintError = !generationLimits ? (limitsError || 'Loading generation limits...')
+    : !Number.isInteger(examInfo.totalMarks) || examInfo.totalMarks < 1 || examInfo.totalMarks > generationLimits.maxTotalMarks
+      ? `Total marks must be a whole number from 1 to ${generationLimits.maxTotalMarks}.`
+      : totalQuestionCount < 1 || totalQuestionCount > generationLimits.maxQuestions ||
+        Object.values(examInfo.questionTypes).some((q) => !Number.isInteger(q.count) || q.count < 0 || q.count > generationLimits.maxQuestionsPerType ||
+          !Number.isInteger(q.marks) || q.marks < 1 || q.marks > generationLimits.maxMarksPerQuestion)
+        ? `Use at most ${generationLimits.maxQuestions} questions, with whole-number counts and 1–${generationLimits.maxMarksPerQuestion} marks each.`
+        : !isMarksValid ? 'Question marks must equal the exam total.'
+          : selectedTopics.length < 1 || selectedTopics.length > generationLimits.maxTopics ||
+            selectedTopics.some((topic) => !Number.isInteger(topic.marks) || topic.marks < 1) ||
+            selectedTopics.reduce((sum, topic) => sum + topic.marks, 0) !== examInfo.totalMarks
+            ? 'Selected topic marks must be positive whole numbers and equal the exam total.'
+            : null;
 
   // ── Animate progress bar during generation ─────────────────────────────────
   const startFakeProgress = () => {
@@ -93,7 +114,7 @@ export default function QuestionGeneration() {
   };
 
   const handleGenerate = async () => {
-    if (questionsLoading || !projectId || !isMarksValid) return;
+    if (questionsLoading || !projectId || blueprintError) return;
     setDone(false);
     setProgress(0);
     setStageIdx(0);
@@ -233,7 +254,7 @@ export default function QuestionGeneration() {
                 <motion.button
                   type="button"
                   onClick={handleGenerate}
-                  disabled={questionsLoading || !projectId || !examInfo.examTitle || !isMarksValid || selectedTopics.length === 0}
+                  disabled={questionsLoading || !projectId || !examInfo.examTitle || Boolean(blueprintError)}
                   whileHover={!questionsLoading ? { scale: 1.01, y: -1 } : undefined}
                   whileTap={!questionsLoading ? { scale: 0.99 } : undefined}
                   className={[
@@ -256,6 +277,7 @@ export default function QuestionGeneration() {
 
                 {/* Error */}
                 <AnimatePresence>
+                  {blueprintError && <p className="mt-2 text-xs text-amber-700">{blueprintError}</p>}
                   {questionsError && (
                     <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
                       className="flex items-start gap-3 rounded-2xl border border-rose-500/20 bg-rose-50 p-4"

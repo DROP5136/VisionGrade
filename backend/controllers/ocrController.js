@@ -8,7 +8,10 @@ const fs          = require('fs');
 const mongoose    = require('mongoose');
 const AnswerSheet = require('../models/answer-sheet');
 const ExamSession = require('../models/ExamSession');
-const { uploadAnswerSheetFile } = require('../services/documentService');
+const EvaluationReport = require('../models/evaluation-report');
+const { uploadAnswerSheetFile, deleteAnswerSheetFile } = require('../services/documentService');
+const { validateStoredSheet } = require('../utils/fileValidation');
+const { limits } = require('../config/runtime');
 
 const assertOwnedSession = async (sessionId, teacherId) => {
   if (!sessionId) return null;
@@ -35,35 +38,91 @@ const extractAnswerSheet = async (req, res, next) => {
   const file = req.file;
 
   if (!file) {
-    res.status(400);
-    return next(new Error('No file uploaded. Send the file under the field name "pdf".'));
+    return res.status(400).json({ success: false, error: 'No file uploaded. Send the file under the field name "pdf".' });
   }
 
-  const { rollNumber, studentName, sessionId } = req.body;
+  const { rollNumber, studentName, sessionId } = req.body || {};
 
-  if (!rollNumber?.trim()) {
+  if (typeof rollNumber !== 'string' || !rollNumber.trim()) {
     _cleanFile(file.path);
-    res.status(400);
-    return next(new Error('"rollNumber" is required in the request body.'));
+    return res.status(400).json({ success: false, error: 'Roll number is required as text.' });
+  }
+
+  if (studentName !== undefined && typeof studentName !== 'string') {
+    _cleanFile(file.path);
+    return res.status(400).json({ success: false, error: 'Student name must be text.' });
   }
 
   if (!sessionId) {
     _cleanFile(file.path);
-    res.status(400);
-    return next(new Error('"sessionId" is required. Select a finalized exam session first.'));
+    return res.status(400).json({ success: false, error: 'Session ID is required. Select a finalized exam session first.' });
   }
 
   let storedFile = null;
+  let previousSheet = null;
+  const identity = { teacherId: req.teacher._id, sessionId, rollNumber: rollNumber.trim() };
 
   try {
+    if (file.size > limits.maxAnswerSheetBytes) {
+      const err = new Error('Answer sheet exceeds the supported size limit.');
+      err.statusCode = 413;
+      throw err;
+    }
+    const verifiedMime = await validateStoredSheet(file.path, file.originalname, file.mimetype);
     await assertOwnedSession(sessionId, req.teacher._id);
+    previousSheet = await AnswerSheet.findOne(identity);
+    if (previousSheet && (previousSheet.status !== 'uploaded' ||
+        await EvaluationReport.exists({ answerSheetId: previousSheet._id }))) {
+      _cleanFile(file.path);
+      return res.status(409).json({ success: false, error: 'This submission has an evaluation. Keep its report and use a separate submission for a new attempt.' });
+    }
 
     storedFile = await uploadAnswerSheetFile(file.path, {
       originalName: file.originalname,
       rollNumber: rollNumber.trim(),
       sessionId: sessionId || 'unassigned',
     });
+    const fields = {
+      studentName: studentName?.trim() || '',
+      originalFilename: file.originalname,
+      mimeType: verifiedMime,
+      fileSize: file.size,
+      fileUrl: storedFile.url,
+      filePublicId: storedFile.publicId,
+      fileResourceType: storedFile.resourceType,
+      status: 'uploaded',
+      evaluationId: null,
+    };
+    const sheetDoc = previousSheet
+      ? await AnswerSheet.findOneAndUpdate(
+          { ...identity, _id: previousSheet._id, status: 'uploaded', filePublicId: previousSheet.filePublicId },
+          { $set: fields }, { new: true }
+        )
+      : await AnswerSheet.create({ ...identity, ...fields });
+    if (!sheetDoc) {
+      const conflict = new Error('Submission changed while uploading. Retry with the latest sheet.');
+      conflict.statusCode = 409;
+      throw conflict;
+    }
+    if (previousSheet?.filePublicId) {
+      try {
+        await deleteAnswerSheetFile({ publicId: previousSheet.filePublicId, resourceType: previousSheet.fileResourceType });
+      } catch (cleanupErr) {
+        console.warn('[ocrController] Old uploaded asset cleanup failed:', previousSheet.filePublicId, cleanupErr.message);
+      }
+    }
+    _cleanFile(file.path);
+    return res.status(200).json({
+      success: true,
+      message: 'Answer sheet stored. Scoring will read the photo/PDF with a vision LLM against the marking scheme.',
+      data: { answerSheetId: sheetDoc._id, rollNumber: sheetDoc.rollNumber,
+        studentName: sheetDoc.studentName, sessionId: sheetDoc.sessionId, fileUrl: sheetDoc.fileUrl },
+    });
   } catch (err) {
+    if (storedFile) {
+      try { await deleteAnswerSheetFile(storedFile); }
+      catch (cleanupErr) { console.error('[ocrController] Orphaned asset requires cleanup:', storedFile.publicId, cleanupErr.message); }
+    }
     _cleanFile(file.path);
     if (err.statusCode) {
       return res.status(err.statusCode).json({ success: false, error: err.message });
@@ -72,43 +131,6 @@ const extractAnswerSheet = async (req, res, next) => {
     return next(err);
   }
 
-  _cleanFile(file.path);
-
-  let sheetDoc = null;
-  try {
-    sheetDoc = await AnswerSheet.findOneAndUpdate(
-      { teacherId: req.teacher._id, sessionId, rollNumber: rollNumber.trim() },
-      {
-        teacherId: req.teacher._id,
-        sessionId: sessionId || null,
-        rollNumber: rollNumber.trim(),
-        studentName: studentName?.trim() || '',
-        originalFilename: file.originalname,
-        mimeType: file.mimetype,
-        fileSize: file.size,
-        fileUrl: storedFile.url,
-        filePublicId: storedFile.publicId,
-        fileResourceType: storedFile.resourceType,
-        status: 'uploaded',
-        evaluationId: null,
-      },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-  } catch (dbErr) {
-    console.error('[ocrController] MongoDB persist failed:', dbErr.message);
-  }
-
-  return res.status(200).json({
-    success: true,
-    message: 'Answer sheet stored. Scoring will read the photo/PDF with a vision LLM against the marking scheme.',
-    data: {
-      answerSheetId: sheetDoc?._id ?? null,
-      rollNumber: rollNumber.trim(),
-      studentName: studentName?.trim() || null,
-      sessionId: sessionId || null,
-      fileUrl: storedFile.url,
-    },
-  });
 };
 
 const listAnswerSheets = async (req, res, next) => {
@@ -131,6 +153,7 @@ const listAnswerSheets = async (req, res, next) => {
         mimeType: s.mimeType,
         originalFilename: s.originalFilename,
         evaluationId: s.evaluationId,
+        evaluationLeaseUntil: s.evaluationLeaseUntil,
         createdAt: s.createdAt,
       })),
     });

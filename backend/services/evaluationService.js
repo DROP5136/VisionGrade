@@ -14,7 +14,16 @@ const {
 } = require('../utils/llmUtils');
 
 const { buildMarkingPayload, resolveCriteria } = require('../utils/markingCriteria');
-const { stepMarkByKeywords, roundHalf, normalize } = require('../utils/stepMarking');
+const { roundHalf, normalize } = require('../utils/stepMarking');
+const { prepareVisionFallback } = require('./pdfVisionService');
+
+const visionContent = (prompt, media) => [
+  { type: 'text', text: prompt },
+  ...media.images.flatMap((image, index) => [
+    { type: 'text', text: `Page ${index + 1} of ${media.images.length}` },
+    { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.base64}` } },
+  ]),
+];
 
 /**
  * Vision-capable Groq model used when Gemini vision fails or is rate-limited.
@@ -55,6 +64,7 @@ You receive the official questions (max marks, model answer, MARKING SCHEME) and
 
 ## How to read the sheet
 - This is a REAL handwritten answer sheet — read it carefully like a human examiner, even if the handwriting is messy, slanted, cursive, or uses different pen colours.
+- If several page images are supplied, inspect every page in the supplied order. A single answer may continue onto later pages; use all pages before assigning marks.
 - Locate each question by its number label (e.g. "Q1", "1.", "1)", "Ans 1", etc). These may sit in a printed left margin next to a ruled line (common in Indian university answer booklets), inline before the answer, or above it on plain/ruled paper. Do NOT assume one fixed template — find the numbers wherever they appear on the page and read whatever handwriting follows each one.
 - An answer may wrap onto later lines, continue on another part of the page (look for arrows or "contd." marks), or be squeezed into a margin. Follow it to completion before deciding what was written.
 - If the image is rotated, skewed, low-contrast, blurry, or partially cropped, still make your best-effort reading of every visible character rather than giving up.
@@ -136,14 +146,6 @@ const clampMarks = (awarded, max) => {
   return Math.max(0, Math.min(max, roundHalf(n)));
 };
 
-/** Normalize an LLM "matchLevel" + per-point max into a clamped mark. */
-const marksForMatchLevel = (matchLevel, maxMarks) => {
-  const level = String(matchLevel || '').toLowerCase();
-  if (level === 'full') return maxMarks;
-  if (level === 'partial') return roundHalf(maxMarks / 2);
-  return 0;
-};
-
 const levelForMarks = (awarded, maxMarks) => {
   if (maxMarks <= 0) return 'none';
   if (awarded >= maxMarks) return 'full';
@@ -179,46 +181,46 @@ const extractStudentOptionLetter = (studentAnswer) => {
 
 /**
  * MCQ (and fill-in/one-word) questions are strictly all-or-nothing — no step
- * marking, no partial credit. This remembers which option letter maps to
- * which answer text so a sheet that only records the letter (no restated
- * option text) can still be graded deterministically, as a floor under
- * whatever the vision LLM itself decided.
+ * marking, no partial credit. Option letters and exact option text are graded
+ * against the official key.
  */
 const stepMarkMcq = (question, llmRow, studentAnswer) => {
   const maxMarks = Number(question.marks) || 0;
-  const llmAwarded = clampMarks(llmRow?.marksAwarded, maxMarks);
-
   const correctLetter = correctOptionLetter(question);
   const correctText = normalize(optionTextForLetter(question, correctLetter) || question.correctAnswer);
   const studentLetter = extractStudentOptionLetter(studentAnswer);
   const studentText = normalize(studentAnswer);
 
-  let deterministicAward = 0;
-  if (correctLetter && studentLetter) {
-    deterministicAward = studentLetter === correctLetter ? maxMarks : 0;
-  } else if (correctText && studentText) {
-    deterministicAward = studentText === correctText || studentText.includes(correctText) ? maxMarks : 0;
+  if (!correctText) throw new Error(`Q${question.questionNumber}: MCQ has no answer key`);
+  if (!studentText) return { breakdown: [], marksAwarded: 0 };
+  const options = (question.options || []).map((option) => ({
+    letter: String(option).trim().match(/^([A-D])[.):]\s*/i)?.[1]?.toUpperCase(),
+    text: normalize(String(option).replace(/^[A-D][.):]\s*/i, '')),
+  }));
+  const correctOptions = options.filter((option) => option.text === correctText);
+  if (correctOptions.length > 1) throw new Error(`Q${question.questionNumber}: ambiguous MCQ answer key`);
+  const keyLetter = correctLetter || correctOptions[0]?.letter;
+  if (studentLetter && keyLetter) {
+    return { breakdown: [], marksAwarded: studentLetter === keyLetter ? maxMarks : 0 };
   }
-
-  return { breakdown: [], marksAwarded: Math.max(llmAwarded, deterministicAward) };
+  if (options.filter((option) => option.text === studentText).length > 1) {
+    throw new Error(`Q${question.questionNumber}: ambiguous MCQ option text`);
+  }
+  return { breakdown: [], marksAwarded: studentText === correctText ? maxMarks : 0 };
 };
 
 /** Fill-in-the-blank / one-word answers are also all-or-nothing — exact (normalized) match only. */
 const stepMarkFillInTheBlank = (question, llmRow, studentAnswer) => {
   const maxMarks = Number(question.marks) || 0;
-  const llmAwarded = clampMarks(llmRow?.marksAwarded, maxMarks);
-
-  const key = normalize(question.correctAnswer);
+  const keys = [question.correctAnswer, ...(question.acceptedAnswers || [])].map(normalize).filter(Boolean);
   const given = normalize(studentAnswer);
-  const deterministicAward = key && given && (given === key || given.includes(key)) ? maxMarks : 0;
-
-  return { breakdown: [], marksAwarded: Math.max(llmAwarded, deterministicAward) };
+  if (!keys.length) throw new Error(`Q${question.questionNumber}: fill-in question has no answer key`);
+  return { breakdown: [], marksAwarded: keys.includes(given) ? maxMarks : 0 };
 };
 
 /**
- * Blend the LLM's per-criterion step marking with a deterministic keyword
- * cross-check so a criterion is never scored lower than plain keyword overlap
- * would give it. Returns the per-criterion breakdown plus the summed marks.
+ * Use the vision model's assessment of each official criterion. Keyword
+ * overlap cannot establish semantic correctness for descriptive answers.
  *
  * MCQ and FillInTheBlanks are all-or-nothing by nature, so they skip
  * decomposition entirely (empty breakdown -> no "step marking" shown).
@@ -229,7 +231,6 @@ const stepMarkQuestion = (question, llmRow, studentAnswer) => {
   if (type === 'FillInTheBlanks') return stepMarkFillInTheBlank(question, llmRow, studentAnswer);
 
   const officialCriteria = resolveCriteria(question);
-  const keywordPass = stepMarkByKeywords(question, studentAnswer);
 
   if (!officialCriteria.length) {
     // No structured criteria (e.g. legacy paper) — trust the LLM's overall mark.
@@ -239,28 +240,19 @@ const stepMarkQuestion = (question, llmRow, studentAnswer) => {
 
   const llmCriteria = Array.isArray(llmRow?.criteria) ? llmRow.criteria : [];
 
-  const breakdown = officialCriteria.map((point, idx) => {
+  const breakdown = officialCriteria.map((point) => {
     const maxMarks = Number(point.marks) || 0;
-    const llmPoint = llmCriteria[idx] || llmCriteria.find(
+    const llmPoint = llmCriteria.find(
       (c) => String(c?.point || '').trim().toLowerCase() === point.point.trim().toLowerCase()
     );
-    const llmAwarded = llmPoint ? clampMarks(
-      llmPoint.marksAwarded ?? marksForMatchLevel(llmPoint.matchLevel, maxMarks),
-      maxMarks
-    ) : 0;
-
-    const kwRow = keywordPass.breakdown[idx];
-    const kwAwarded = kwRow ? clampMarks(kwRow.marksAwarded, maxMarks) : 0;
-
-    const marksAwarded = Math.max(llmAwarded, kwAwarded);
-    const matchLevel = String(llmPoint?.matchLevel || '').toLowerCase() || levelForMarks(marksAwarded, maxMarks);
+    const marksAwarded = clampMarks(llmPoint.marksAwarded, maxMarks);
 
     return {
       point: point.point,
       maxMarks,
       matchLevel: marksAwarded >= maxMarks && maxMarks > 0 ? 'full' : levelForMarks(marksAwarded, maxMarks),
       marksAwarded,
-      matchedKeywords: kwRow?.matchedKeywords || [],
+      matchedKeywords: [],
     };
   });
 
@@ -269,13 +261,54 @@ const stepMarkQuestion = (question, llmRow, studentAnswer) => {
   return { breakdown, marksAwarded: clampMarks(summed, maxMarks) };
 };
 
-const parseEvalResponse = (raw) => {
+const parseEvalResponse = (raw, questions) => {
   const parsed = parseJsonFromLlm(raw);
   const rows = Array.isArray(parsed.evaluations) ? parsed.evaluations : [];
-  if (!rows.length) {
-    throw new Error('LLM response is missing "evaluations" array');
+  const expected = new Map(questions.map((q) => [Number(q.questionNumber), q]));
+  if (rows.length !== questions.length || expected.size !== questions.length) {
+    throw new Error('Incomplete grading response: question count does not match the exam');
   }
-  return new Map(rows.map((r) => [Number(r.questionNumber), r]));
+  const byNumber = new Map();
+  for (const row of rows) {
+    const number = Number(row?.questionNumber);
+    const question = expected.get(number);
+    if (!Number.isInteger(number) || !question || byNumber.has(number) || typeof row.studentAnswer !== 'string') {
+      throw new Error('Malformed grading response: invalid, duplicate, or missing question data');
+    }
+    if (!Number.isFinite(row.marksAwarded) || row.marksAwarded < 0 || row.marksAwarded > Number(question.marks)) {
+      throw new Error(`Malformed grading response for Q${number}: invalid marks`);
+    }
+    if (!row.studentAnswer.trim() && row.marksAwarded !== 0) {
+      throw new Error(`Malformed grading response for Q${number}: blank answer has marks`);
+    }
+    const criteria = resolveCriteria(question);
+    if (criteria.length) {
+      if (!Array.isArray(row.criteria) || row.criteria.length !== criteria.length) {
+        throw new Error(`Incomplete grading response for Q${number}: criterion count does not match`);
+      }
+      const expectedPoints = criteria.map((c) => c.point.trim().toLowerCase());
+      const actualPoints = row.criteria.map((c) => String(c?.point || '').trim().toLowerCase());
+      if (new Set(expectedPoints).size !== expectedPoints.length ||
+          actualPoints.some((point) => !expectedPoints.includes(point)) ||
+          new Set(actualPoints).size !== expectedPoints.length) {
+        throw new Error(`Malformed grading response for Q${number}: criterion points do not match`);
+      }
+      for (const criterion of row.criteria) {
+        const max = criteria[expectedPoints.indexOf(criterion.point.trim().toLowerCase())].marks;
+        if (!Number.isFinite(criterion.marksAwarded) || criterion.marksAwarded < 0 || criterion.marksAwarded > max ||
+          !['full', 'partial', 'none'].includes(criterion.matchLevel) ||
+          levelForMarks(criterion.marksAwarded, max) !== criterion.matchLevel) {
+          throw new Error(`Malformed grading response for Q${number}: invalid criterion award`);
+        }
+      }
+      if (question.type !== 'MCQ' && question.type !== 'FillInTheBlanks' &&
+          clampMarks(row.criteria.reduce((sum, criterion) => sum + criterion.marksAwarded, 0), Number(question.marks)) !== row.marksAwarded) {
+        throw new Error(`Malformed grading response for Q${number}: criterion total does not match`);
+      }
+    }
+    byNumber.set(number, row);
+  }
+  return byNumber;
 };
 
 /** Primary: Gemini reads the sheet photo/PDF directly and grades it. */
@@ -301,7 +334,7 @@ const callGeminiVision = async (questions, examInfo, sheetMedia) => {
         });
         const raw = result.text;
         if (!raw) throw new Error(`Gemini vision (${modelName}) returned empty response`);
-        return { byNumber: parseEvalResponse(raw), provider: `${modelName}-vision` };
+        return { byNumber: parseEvalResponse(raw, questions), provider: `${modelName}-vision` };
       } catch (err) {
         lastErr = err;
         if (isModelAccessError(err)) break;
@@ -316,16 +349,10 @@ const callGeminiVision = async (questions, examInfo, sheetMedia) => {
 
 /** Fallback LLM: Groq vision model reads the same image if Gemini is unavailable. */
 const callGroqVision = async (questions, examInfo, sheetMedia) => {
-  if (!sheetMedia?.base64) {
-    throw new Error('No answer-sheet image to send to Groq');
-  }
-  if (!/^image\//i.test(sheetMedia.mimeType || '')) {
-    throw new Error(`Groq vision only accepts image files, got "${sheetMedia.mimeType}"`);
-  }
+  if (!sheetMedia?.images?.length) throw new Error('No rendered answer-sheet pages to send to Groq');
 
   const groq = getGroq();
   const prompt = `${VISION_SYSTEM_PROMPT}\n\n---\n\n${buildVisionUserPrompt(questions, examInfo)}`;
-  const dataUrl = `data:${sheetMedia.mimeType};base64,${sheetMedia.base64}`;
   const maxTokens = Math.min(16384, Math.max(4096, questions.length * 400 + 1200));
 
   let lastErr;
@@ -338,16 +365,13 @@ const callGroqVision = async (questions, examInfo, sheetMedia) => {
         messages: [
           {
             role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              { type: 'image_url', image_url: { url: dataUrl } },
-            ],
+            content: visionContent(prompt, sheetMedia),
           },
         ],
       });
       const { content } = extractChatContent(response);
       if (!content) throw new Error('Groq vision returned an empty response');
-      return { byNumber: parseEvalResponse(content), provider: `groq-${GROQ_VISION_MODEL}-vision` };
+      return { byNumber: parseEvalResponse(content, questions), provider: `groq-${GROQ_VISION_MODEL}-vision` };
     } catch (err) {
       lastErr = err;
       if (isQuotaError(err) && attempt < 2) {
@@ -368,16 +392,10 @@ const callGroqVision = async (questions, examInfo, sheetMedia) => {
  * before giving up meaningfully improves odds of a successful grade.
  */
 const callOpenRouterVision = async (questions, examInfo, sheetMedia) => {
-  if (!sheetMedia?.base64) {
-    throw new Error('No answer-sheet image to send to OpenRouter');
-  }
-  if (!/^image\//i.test(sheetMedia.mimeType || '')) {
-    throw new Error(`OpenRouter vision only accepts image files, got "${sheetMedia.mimeType}"`);
-  }
+  if (!sheetMedia?.images?.length) throw new Error('No rendered answer-sheet pages to send to OpenRouter');
 
   const openrouter = getOpenRouter();
   const prompt = `${VISION_SYSTEM_PROMPT}\n\n---\n\n${buildVisionUserPrompt(questions, examInfo)}`;
-  const dataUrl = `data:${sheetMedia.mimeType};base64,${sheetMedia.base64}`;
   const maxTokens = Math.min(16384, Math.max(4096, questions.length * 400 + 1200));
 
   let lastErr;
@@ -391,16 +409,13 @@ const callOpenRouterVision = async (questions, examInfo, sheetMedia) => {
           messages: [
             {
               role: 'user',
-              content: [
-                { type: 'text', text: prompt },
-                { type: 'image_url', image_url: { url: dataUrl } },
-              ],
+            content: visionContent(prompt, sheetMedia),
             },
           ],
         });
         const { content } = extractChatContent(response);
         if (!content) throw new Error(`OpenRouter vision (${modelName}) returned an empty response`);
-        return { byNumber: parseEvalResponse(content), provider: `openrouter-${modelName}-vision` };
+        return { byNumber: parseEvalResponse(content, questions), provider: `openrouter-${modelName}-vision` };
       } catch (err) {
         lastErr = err;
         if (isModelAccessError(err)) break; // try next model, no point retrying a 404
@@ -434,19 +449,17 @@ const assembleReport = (questions, questionEvals, provider) => {
  * Reads the sheet photo directly with Gemini vision; if that fails, falls back
  * to a Groq vision model. LLM only — no OCR, no legacy keyword-only marking.
  *
- * Each marking-criteria point is step-marked independently (full / half /
- * zero), blending the LLM's own judgement with a deterministic keyword
- * cross-check so partial keyword matches are never missed.
+ * Each descriptive marking-criteria point is assessed by the vision model.
  */
 const evaluateAnswerSheet = async ({ questions, examInfo, sheetMedia }) => {
   if (!questions?.length) {
     throw new Error('Session has no questions to mark against');
   }
   if (!sheetMedia?.base64) {
-    throw new Error(
+    throw Object.assign(new Error(
       'Could not load the answer-sheet image/PDF for scoring. Check that the file uploaded ' +
       'successfully to Cloudinary and try again.'
-    );
+    ), { statusCode: 422 });
   }
 
   let result;
@@ -456,32 +469,32 @@ const evaluateAnswerSheet = async ({ questions, examInfo, sheetMedia }) => {
   } catch (err) {
     geminiErr = err;
     console.warn('[evaluationService] Gemini vision failed, trying Groq vision…', err.message);
+    let fallbackMedia;
     try {
-      result = await callGroqVision(questions, examInfo, sheetMedia);
+      fallbackMedia = await prepareVisionFallback(sheetMedia);
+    } catch (conversionErr) {
+      throw Object.assign(new Error(`PDF image fallback could not prepare every page: ${conversionErr.message}`), { statusCode: 422 });
+    }
+    try {
+      result = await callGroqVision(questions, examInfo, fallbackMedia);
     } catch (groqErr) {
       if (!hasOpenRouter()) {
-        throw new Error(
-          `Evaluation failed — both vision LLMs were unable to score this sheet.\n` +
-          `• Gemini: ${geminiErr.message}\n` +
-          `• Groq: ${groqErr.message}`
-        );
+        console.error('[evaluationService] All configured vision providers failed:', { gemini: geminiErr.message, groq: groqErr.message });
+        throw Object.assign(new Error('All configured vision providers failed to score this sheet. Check provider access and retry.'), { statusCode: 502 });
       }
       console.warn('[evaluationService] Groq vision failed, trying OpenRouter vision…', groqErr.message);
       try {
-        result = await callOpenRouterVision(questions, examInfo, sheetMedia);
+        result = await callOpenRouterVision(questions, examInfo, fallbackMedia);
       } catch (openrouterErr) {
-        throw new Error(
-          `Evaluation failed — all vision LLMs were unable to score this sheet.\n` +
-          `• Gemini: ${geminiErr.message}\n` +
-          `• Groq: ${groqErr.message}\n` +
-          `• OpenRouter: ${openrouterErr.message}`
-        );
+        console.error('[evaluationService] All configured vision providers failed:',
+          { gemini: geminiErr.message, groq: groqErr.message, openrouter: openrouterErr.message });
+        throw Object.assign(new Error('All configured vision providers failed to score this sheet. Check provider access and retry.'), { statusCode: 502 });
       }
     }
   }
 
   const questionEvals = questions.map((q) => {
-    const llm = result.byNumber.get(Number(q.questionNumber)) || {};
+    const llm = result.byNumber.get(Number(q.questionNumber));
     const maxMarks = Number(q.marks) || 0;
     const studentAnswer = String(llm.studentAnswer || '').trim();
 
@@ -495,8 +508,6 @@ const evaluateAnswerSheet = async ({ questions, examInfo, sheetMedia }) => {
         marksAwarded: 0,
         matchedKeywords: [],
         criteriaBreakdown: [],
-        keywordCoverage: 0,
-        semanticScore: 0,
         strengths: [],
         weaknesses: Array.isArray(llm.weaknesses) ? llm.weaknesses.map(String) : [],
         feedback: llm.feedback || 'No answer found for this question on the sheet.',
@@ -505,7 +516,6 @@ const evaluateAnswerSheet = async ({ questions, examInfo, sheetMedia }) => {
 
     const { breakdown, marksAwarded } = stepMarkQuestion(q, llm, studentAnswer);
     const matchedKeywords = unique(breakdown.flatMap((row) => row.matchedKeywords || []));
-    const coverage = maxMarks ? marksAwarded / maxMarks : 0;
 
     return {
       questionNumber: q.questionNumber,
@@ -516,8 +526,6 @@ const evaluateAnswerSheet = async ({ questions, examInfo, sheetMedia }) => {
       marksAwarded,
       matchedKeywords,
       criteriaBreakdown: breakdown,
-      keywordCoverage: parseFloat(coverage.toFixed(2)),
-      semanticScore: parseFloat(coverage.toFixed(2)),
       strengths: Array.isArray(llm.strengths) ? llm.strengths.map(String) : [],
       weaknesses: Array.isArray(llm.weaknesses) ? llm.weaknesses.map(String) : [],
       feedback: llm.feedback || '',
@@ -531,4 +539,4 @@ function unique(arr) {
   return [...new Set(arr)];
 }
 
-module.exports = { evaluateAnswerSheet };
+module.exports = { evaluateAnswerSheet, parseEvalResponse, stepMarkQuestion, visionContent };

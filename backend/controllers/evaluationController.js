@@ -1,7 +1,10 @@
 const mongoose = require('mongoose');
+const { randomUUID } = require('crypto');
 const ExamSession = require('../models/ExamSession');
+const { validateAnswerKey } = require('../utils/answerKey');
 const AnswerSheet = require('../models/answer-sheet');
 const EvaluationReport = require('../models/evaluation-report');
+const EvaluationHistory = require('../models/evaluation-history');
 const { evaluateAnswerSheet } = require('../services/evaluationService');
 const { fetchAnswerSheetMedia } = require('../services/documentService');
 const { LLM_BATCH_PAUSE_MS, sleep } = require('../utils/llmUtils');
@@ -30,6 +33,14 @@ const loadOwnedSession = async (sessionId, teacherId, { requireQuestions = false
     const err = new Error('This session has no answer key. Finalise Module 1 first.');
     err.statusCode = 400;
     throw err;
+  }
+  if (requireQuestions) {
+    const errors = validateAnswerKey(session.questions);
+    if (errors.length) {
+      const err = new Error(`This session has an incomplete answer key: ${errors.join('; ')}`);
+      err.statusCode = 400;
+      throw err;
+    }
   }
   return session;
 };
@@ -67,17 +78,77 @@ const persistEvaluation = async ({ session, sheet, graded }) => {
     status: 'evaluated',
   };
 
-  const report = await EvaluationReport.findOneAndUpdate(
-    { answerSheetId: sheet._id },
-    payload,
-    { new: true, upsert: true, setDefaultsOnInsert: true }
-  );
-
-  sheet.status = 'evaluated';
-  sheet.evaluationId = report._id;
-  await sheet.save();
-
+  const dbSession = await mongoose.startSession();
+  let report;
+  try {
+    await dbSession.withTransaction(async () => {
+      const existing = await EvaluationReport.findOne({ answerSheetId: sheet._id }).session(dbSession);
+      if (existing?.status === 'approved' || existing?.questionEvals?.some((row) => row.isOverridden)) {
+        throw Object.assign(new Error('Teacher-approved marks cannot be replaced by scoring.'), { statusCode: 409 });
+      }
+      if (existing) {
+        await EvaluationHistory.create([{
+          teacherId: existing.teacherId,
+          sessionId: existing.sessionId,
+          answerSheetId: existing.answerSheetId,
+          previousReportId: existing._id,
+          report: existing.toObject(),
+        }], { session: dbSession });
+      }
+      report = await EvaluationReport.findOneAndUpdate(
+        { answerSheetId: sheet._id, status: { $ne: 'approved' } },
+        { $set: payload, $inc: { __v: 1 } },
+        { new: true, upsert: !existing, setDefaultsOnInsert: true, session: dbSession }
+      );
+      if (!report) throw Object.assign(new Error('Evaluation changed while scoring.'), { statusCode: 409 });
+      const updated = await AnswerSheet.updateOne(
+        { _id: sheet._id, status: 'evaluating', evaluationRunId: sheet.evaluationRunId, filePublicId: sheet.filePublicId },
+        { $set: { status: 'evaluated', evaluationId: report._id }, $unset: { evaluationRunId: '', evaluationLeaseUntil: '' } },
+        { session: dbSession }
+      );
+      if (updated.modifiedCount !== 1) throw Object.assign(new Error('Submission changed while scoring.'), { statusCode: 409 });
+    });
+  } finally {
+    await dbSession.endSession();
+  }
   return report;
+};
+
+const scoreSheet = async (sheet, session, { deliberate = false } = {}) => {
+  const existing = await EvaluationReport.findOne({ answerSheetId: sheet._id });
+  if (existing?.status === 'approved' || existing?.questionEvals?.some((row) => row.isOverridden)) {
+    throw Object.assign(new Error('Teacher-approved marks cannot be replaced by scoring.'), { statusCode: 409 });
+  }
+  if (existing && String(sheet.evaluationId) === String(existing._id) && !deliberate) {
+    throw Object.assign(new Error('This sheet already has an evaluation. Request deliberate reevaluation.'), { statusCode: 409 });
+  }
+  const runId = randomUUID();
+  const claim = await AnswerSheet.findOneAndUpdate(
+    { _id: sheet._id, teacherId: session.teacherId, filePublicId: sheet.filePublicId,
+      $or: [
+        { status: deliberate ? { $in: ['uploaded', 'evaluated'] } : 'uploaded' },
+        { status: 'evaluating', evaluationLeaseUntil: { $lt: new Date() } },
+      ] },
+    { $set: { status: 'evaluating', evaluationRunId: runId,
+      evaluationLeaseUntil: new Date(Date.now() + 20 * 60 * 1000) } },
+    { new: true }
+  );
+  if (!claim) throw Object.assign(new Error('This submission is already scoring or has changed.'), { statusCode: 409 });
+  try {
+    const sheetMedia = await fetchAnswerSheetMedia(claim);
+    const graded = await evaluateAnswerSheet({
+      questions: session.questions,
+      sheetMedia,
+      examInfo: { examTitle: session.examTitle, subject: session.subject, totalMarks: session.totalMarks },
+    });
+    return await persistEvaluation({ session, sheet: claim, graded });
+  } catch (err) {
+    await AnswerSheet.updateOne(
+      { _id: claim._id, status: 'evaluating', evaluationRunId: runId },
+      { $set: { status: existing ? 'evaluated' : 'uploaded' }, $unset: { evaluationRunId: '', evaluationLeaseUntil: '' } }
+    );
+    throw err;
+  }
 };
 
 const evaluateOneSheet = async (req, res, next) => {
@@ -94,23 +165,7 @@ const evaluateOneSheet = async (req, res, next) => {
     }
 
     const session = await loadOwnedSession(sheet.sessionId, req.teacher._id, { requireQuestions: true });
-    let sheetMedia = null;
-    try {
-      sheetMedia = await fetchAnswerSheetMedia(sheet);
-    } catch (mediaErr) {
-      console.warn('[evaluation] Could not download sheet image:', mediaErr.message);
-    }
-    const graded = await evaluateAnswerSheet({
-      questions: session.questions,
-      sheetMedia,
-      examInfo: {
-        examTitle: session.examTitle,
-        subject: session.subject,
-        totalMarks: session.totalMarks,
-      },
-    });
-
-    const report = await persistEvaluation({ session, sheet, graded });
+    const report = await scoreSheet(sheet, session, { deliberate: req.body?.reevaluate === true });
     return res.json({ success: true, report: formatReport(report) });
   } catch (err) {
     if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
@@ -124,10 +179,8 @@ const evaluateAllSheets = async (req, res, next) => {
     const sheets = await AnswerSheet.find({
       sessionId: session._id,
       teacherId: req.teacher._id,
-      $or: [
-        { status: 'evaluated' },
-        { fileUrl: { $exists: true, $ne: '' } },
-      ],
+      status: 'uploaded',
+      fileUrl: { $exists: true, $ne: '' },
     }).sort({ createdAt: 1 });
 
     if (!sheets.length) {
@@ -144,25 +197,11 @@ const evaluateAllSheets = async (req, res, next) => {
       if (i > 0 && LLM_BATCH_PAUSE_MS > 0) await sleep(LLM_BATCH_PAUSE_MS);
       const sheet = sheets[i];
       try {
-        let sheetMedia = null;
-        try {
-          sheetMedia = await fetchAnswerSheetMedia(sheet);
-        } catch (mediaErr) {
-          console.warn('[evaluation] Could not download sheet image:', mediaErr.message);
-        }
-        const graded = await evaluateAnswerSheet({
-          questions: session.questions,
-          sheetMedia,
-          examInfo: {
-            examTitle: session.examTitle,
-            subject: session.subject,
-            totalMarks: session.totalMarks,
-          },
-        });
-        const report = await persistEvaluation({ session, sheet, graded });
+        const report = await scoreSheet(sheet, session);
         reports.push(formatReport(report));
       } catch (err) {
-        errors.push({ sheetId: sheet._id, rollNumber: sheet.rollNumber, error: err.message });
+        errors.push({ sheetId: sheet._id, rollNumber: sheet.rollNumber,
+          error: err.statusCode ? err.message : 'Scoring failed for this sheet. Retry or check the backend logs.' });
       }
     }
 
@@ -182,10 +221,13 @@ const evaluateAllSheets = async (req, res, next) => {
 const listReports = async (req, res, next) => {
   try {
     const session = await loadOwnedSession(req.params.sessionId, req.teacher._id);
-    const reports = await EvaluationReport.find({
+    const storedReports = await EvaluationReport.find({
       sessionId: session._id,
       teacherId: req.teacher._id,
     }).sort({ rollNumber: 1 });
+    const sheets = await AnswerSheet.find({ sessionId: session._id, teacherId: req.teacher._id, status: 'evaluated' });
+    const currentReportIds = new Set(sheets.map((sheet) => String(sheet.evaluationId)).filter(Boolean));
+    const reports = storedReports.filter((report) => currentReportIds.has(String(report._id)));
 
     const marks = reports.map((r) => r.percentage || 0);
     const avg = marks.length
@@ -214,6 +256,18 @@ const listReports = async (req, res, next) => {
   }
 };
 
+const listReportHistory = async (req, res, next) => {
+  try {
+    const session = await loadOwnedSession(req.params.sessionId, req.teacher._id);
+    const history = await EvaluationHistory.find({ sessionId: session._id, teacherId: req.teacher._id })
+      .sort({ archivedAt: -1 });
+    return res.json({ success: true, history });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
+    next(err);
+  }
+};
+
 const overrideMarks = async (req, res, next) => {
   try {
     const report = await EvaluationReport.findById(req.params.reportId);
@@ -222,6 +276,10 @@ const overrideMarks = async (req, res, next) => {
     }
     if (report.teacherId.toString() !== req.teacher._id.toString()) {
       return res.status(403).json({ success: false, error: 'Not authorised' });
+    }
+    const sheet = await AnswerSheet.findById(report.answerSheetId);
+    if (!sheet || sheet.status !== 'evaluated' || String(sheet.evaluationId) !== String(report._id)) {
+      return res.status(409).json({ success: false, error: 'This evaluation is not the current completed result.' });
     }
 
     const overrides = Array.isArray(req.body?.overrides) ? req.body.overrides : [];
@@ -247,9 +305,17 @@ const overrideMarks = async (req, res, next) => {
       0
     );
     report.status = 'approved';
-    await report.save();
+    report.percentage = report.totalMarks
+      ? parseFloat(((report.marksObtained / report.totalMarks) * 100).toFixed(2)) : 0;
+    const updated = await EvaluationReport.findOneAndUpdate(
+      { _id: report._id, __v: report.__v },
+      { $set: { questionEvals: report.questionEvals, marksObtained: report.marksObtained,
+        percentage: report.percentage, status: 'approved' }, $inc: { __v: 1 } },
+      { new: true }
+    );
+    if (!updated) return res.status(409).json({ success: false, error: 'Evaluation changed while saving overrides. Reload and retry.' });
 
-    return res.json({ success: true, report: formatReport(report) });
+    return res.json({ success: true, report: formatReport(updated) });
   } catch (err) {
     next(err);
   }
@@ -268,6 +334,9 @@ const getOverview = async (req, res, next) => {
     const [reportStats, sheetStats] = await Promise.all([
       EvaluationReport.aggregate([
         { $match: { teacherId } },
+        { $lookup: { from: AnswerSheet.collection.name, localField: 'answerSheetId', foreignField: '_id', as: 'sheet' } },
+        { $unwind: '$sheet' },
+        { $match: { 'sheet.status': 'evaluated', $expr: { $eq: ['$sheet.evaluationId', '$_id'] } } },
         {
           $group: {
             _id: '$sessionId',
@@ -340,6 +409,10 @@ const exportReportPdf = async (req, res, next) => {
     if (report.teacherId.toString() !== req.teacher._id.toString()) {
       return res.status(403).json({ success: false, error: 'Not authorised' });
     }
+    const sheet = await AnswerSheet.findById(report.answerSheetId);
+    if (!sheet || sheet.status !== 'evaluated' || String(sheet.evaluationId) !== String(report._id)) {
+      return res.status(409).json({ success: false, error: 'This report is no longer the current result.' });
+    }
 
     const session = await ExamSession.findById(report.sessionId);
     const tex = buildEvaluationReportLatex(report, session);
@@ -361,6 +434,7 @@ module.exports = {
   evaluateOneSheet,
   evaluateAllSheets,
   listReports,
+  listReportHistory,
   overrideMarks,
   getOverview,
   exportReportPdf,

@@ -68,8 +68,7 @@ export default function BlueprintConfig() {
       return;
     }
     if (approvedCount === 0) return;
-    const session = await finalizeExamSession(projectId);
-    if (session?.id) navigate(`/session/${session.id}`);
+    navigate('/module1/answer-key');
   };
 
   const handleExportQuestionPaper = () => {
@@ -225,7 +224,7 @@ export default function BlueprintConfig() {
             <Card variant="accent" className="mt-5">
               <h3 className="text-base font-bold text-slate-900">Save Exam Session</h3>
               <p className="mt-1 text-xs text-slate-500">
-                Sends {approvedCount} approved question{approvedCount !== 1 ? 's' : ''} to the LLM to generate type-appropriate model answers and stores them in MongoDB.
+                Review generated answers and marking criteria, then approve them before finalizing.
               </p>
               {approvedCount === 0 && (
                 <p className="mt-2 text-xs text-amber-700">
@@ -247,8 +246,8 @@ export default function BlueprintConfig() {
                 />
                 <ExportButton
                   icon={BookMarked}
-                  title={finalizeLoading ? 'Saving…' : 'Create Exam Session'}
-                  subtitle={approvedCount > 0 ? `${approvedCount} approved → LLM` : 'Approve questions first'}
+                  title={finalizeLoading ? 'Saving…' : 'Review Answer Key'}
+                  subtitle={approvedCount > 0 ? `${approvedCount} questions to review` : 'Approve questions first'}
                   onClick={approvedCount > 0 ? handleCreateSession : undefined}
                   primary
                   loading={finalizeLoading}

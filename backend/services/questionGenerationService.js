@@ -21,7 +21,7 @@ const {
   parseProviderRetryDelay,
   sleep,
 } = require('../utils/llmUtils');
-const { buildQuestionPlan, batchPlan, typeRank } = require('../utils/questionPlan');
+const { buildQuestionPlan, assertCompletePaper, batchPlan, typeRank } = require('../utils/questionPlan');
 const {
   buildCorpus,
   retrieve,
@@ -782,10 +782,14 @@ const generateQuestions = async (config, documents, options = {}) => {
     );
   }
 
+  // Every planned slot must have a question before a paper can be saved. Its
+  // topic and marks come from the exact plan, so retaining every slot also
+  // retains each topic's budget.
+  assertCompletePaper(plan, collected);
+
   // Group the paper by question type, the way a printed paper reads.
   const questions = collected
     .map((item) => item.question)
-    .filter((q) => q.questionText)
     .sort((a, b) => typeRank(a.type) - typeRank(b.type) || b.marks - a.marks)
     .map((q, i) => ({ ...q, id: i + 1 }));
 

@@ -11,6 +11,7 @@ import TopicReview        from '../pages/Module1/TopicReview';
 import QuestionGeneration from '../pages/Module1/QuestionGeneration';
 import QuestionReview     from '../pages/Module1/QuestionReview';
 import BlueprintConfig    from '../pages/Module1/BlueprintConfig';
+import AnswerKeyReview     from '../pages/Module1/AnswerKeyReview';
 import UploadAnswerSheet  from '../pages/Module2/UploadAnswerSheet';
 import AnswerMapping      from '../pages/Module2/AnswerMapping';
 import EvaluationPage     from '../pages/Module2/EvaluationPage';
@@ -54,6 +55,7 @@ export default function AppRoutes() {
       <Route path="/module1/generate"     element={<ProtectedRoute element={<QuestionGeneration />} />} />
       <Route path="/module1/review"       element={<ProtectedRoute element={<QuestionReview />} />} />
       <Route path="/module1/blueprint"    element={<ProtectedRoute element={<BlueprintConfig />} />} />
+      <Route path="/module1/answer-key"   element={<ProtectedRoute element={<AnswerKeyReview />} />} />
 
       {/* Module 2 — Answer Sheet Evaluation */}
       <Route path="/module2/upload"   element={<ProtectedRoute element={<UploadAnswerSheet />} />} />

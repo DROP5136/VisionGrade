@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import Button from '../components/common/Button';
 import Card   from '../components/common/Card';
 import Input  from '../components/common/Input';
-import { authApi } from '../services/api';
+import { authApi, describeApiError } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
 
 export default function SignupPage() {
@@ -27,8 +27,12 @@ export default function SignupPage() {
       setError('Name, email and password are required.');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (password.length < 6 || new TextEncoder().encode(password).length > 72) {
+      setError('Password must be at least 6 characters and at most 72 bytes.');
+      return;
+    }
+    if (name.trim().length > 120 || email.length > 254 || (department && department.trim().length > 120)) {
+      setError('Name and department must be at most 120 characters; email at most 254.');
       return;
     }
     if (password !== confirm) {
@@ -56,11 +60,7 @@ export default function SignupPage() {
 
       navigate('/dashboard');
     } catch (err) {
-      setError(
-        err?.response?.data?.error ||
-        err?.response?.data?.message ||
-        'Registration failed. Please try again.'
-      );
+      setError(describeApiError(err, 'Registration failed.'));
     } finally {
       setLoading(false);
     }

@@ -1,5 +1,7 @@
 const Teacher = require('../models/Teacher');
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
+const { validateRegistration, validateLogin } = require('../utils/authValidation');
 
 // Generate JWT token
 const generateToken = (id) => {
@@ -11,23 +13,26 @@ const generateToken = (id) => {
 // POST /api/auth/register
 const register = async (req, res, next) => {
   try {
-    const { name, password, department } = req.body;
-    const email = req.body.email?.toLowerCase().trim();
-
-    if (!name || !email || !password) {
-      return res.status(400).json({ success: false, error: 'Name, email and password are required' });
+    const checked = validateRegistration(req.body);
+    if (checked.error) return res.status(400).json({ success: false, error: checked.error });
+    const { name, email, password, department } = checked.value;
+    if (!process.env.JWT_SECRET?.trim()) {
+      return res.status(503).json({ success: false, error: 'Authentication is not configured.' });
     }
 
     const existing = await Teacher.findOne({ email });
     if (existing) {
-      return res.status(400).json({ success: false, error: 'Email already registered' });
+      return res.status(409).json({ success: false, error: 'Email already registered' });
     }
-
-    const teacher = await Teacher.create({ name, email, password, department });
+    // Sign before persistence so JWT configuration errors cannot create an account
+    // and then report registration failure to the teacher.
+    const id = new mongoose.Types.ObjectId();
+    const token = generateToken(id);
+    const teacher = await Teacher.create({ _id: id, name, email, password, department });
 
     res.status(201).json({
       success: true,
-      token: generateToken(teacher._id),
+      token,
       teacher: {
         id:         teacher._id,
         name:       teacher.name,
@@ -36,6 +41,7 @@ const register = async (req, res, next) => {
       },
     });
   } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ success: false, error: 'Email already registered' });
     next(err);
   }
 };
@@ -43,12 +49,9 @@ const register = async (req, res, next) => {
 // POST /api/auth/login
 const login = async (req, res, next) => {
   try {
-    const { password } = req.body;
-    const email = req.body.email?.toLowerCase().trim();
-
-    if (!email || !password) {
-      return res.status(400).json({ success: false, error: 'Email and password are required' });
-    }
+    const checked = validateLogin(req.body);
+    if (checked.error) return res.status(400).json({ success: false, error: checked.error });
+    const { email, password } = checked.value;
 
     const teacher = await Teacher.findOne({ email });
     if (!teacher) {
@@ -126,11 +129,11 @@ const updateProfile = async (req, res, next) => {
 const changePassword = async (req, res, next) => {
   try {
     const { currentPassword, newPassword } = req.body;
-    if (!currentPassword || !newPassword) {
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
       return res.status(400).json({ success: false, error: 'Current and new password are required' });
     }
-    if (String(newPassword).length < 6) {
-      return res.status(400).json({ success: false, error: 'New password must be at least 6 characters' });
+    if (newPassword.length < 6 || Buffer.byteLength(newPassword, 'utf8') > 72) {
+      return res.status(400).json({ success: false, error: 'New password must be 6 characters to 72 bytes' });
     }
 
     // req.teacher was loaded with .select('-password') by the auth middleware —

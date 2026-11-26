@@ -31,7 +31,8 @@ const GEMINI_MODELS = (process.env.GEMINI_MODELS || 'gemini-2.5-flash')
   .filter(Boolean);
 
 /** Pause between generation batches to stay under Groq TPM on free tier. */
-const LLM_BATCH_PAUSE_MS = Number(process.env.LLM_BATCH_PAUSE_MS) || 1_200;
+const LLM_BATCH_PAUSE_MS = process.env.LLM_BATCH_PAUSE_MS === undefined
+  ? 1_200 : Number(process.env.LLM_BATCH_PAUSE_MS);
 
 /**
  * Third-tier fallback when Groq AND Gemini are both rate-limited/unavailable.

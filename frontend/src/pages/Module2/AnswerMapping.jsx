@@ -55,12 +55,16 @@ export default function AnswerMapping() {
 
   const questions = session?.sessionQuestions || [];
   const evaluatedCount = answerSheets.filter((s) => s.status === 'evaluated').length;
+  const scoringLeaseActive = selectedSheet?.status === 'evaluating' &&
+    (!selectedSheet.evaluationLeaseUntil || new Date(selectedSheet.evaluationLeaseUntil).getTime() > Date.now());
 
   const handleEvaluate = async (sheetId) => {
+    const reevaluate = selectedSheet?.status === 'evaluated' || selectedSheet?.status === 'evaluating';
+    if (selectedSheet?.status === 'evaluated' && !window.confirm('Re-score this student? The previous AI result will be saved in report history. Teacher-approved marks cannot be replaced.')) return;
     setError('');
     setEvaluatingId(sheetId);
     try {
-      await evaluationApi.evaluateSheet(sheetId);
+      await evaluationApi.evaluateSheet(sheetId, reevaluate);
       await loadAnswerSheets(selectedSessionId);
       navigate('/module2/evaluate');
     } catch (err) {
@@ -230,11 +234,11 @@ export default function AnswerMapping() {
               </Button>
               <Button
                 onClick={() => selectedSheet && handleEvaluate(selectedSheet.id)}
-                disabled={!selectedSheet || Boolean(evaluatingId) || questions.length === 0}
+                disabled={!selectedSheet || scoringLeaseActive || Boolean(evaluatingId) || questions.length === 0}
                 loading={Boolean(evaluatingId)}
                 icon={<ArrowRight className="h-4 w-4" />}
               >
-                {evaluatingId ? 'Scoring…' : 'Score this student'}
+                {evaluatingId ? 'Scoring…' : selectedSheet?.status === 'evaluating' ? 'Retry scoring' : selectedSheet?.status === 'evaluated' ? 'Re-score this student' : 'Score this student'}
               </Button>
             </div>
           </div>

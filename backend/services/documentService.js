@@ -1,13 +1,15 @@
 const path = require('path');
+const { randomUUID } = require('crypto');
 const axios = require('axios');
 const cloudinary = require('../config/cloudinary');
+const { limits } = require('../config/runtime');
+const { validateBuffer } = require('../utils/fileValidation');
 
 const MIME_FROM_EXT = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
-  gif: 'image/gif',
   pdf: 'application/pdf',
 };
 
@@ -27,7 +29,7 @@ const uploadAnswerSheetFile = async (filePath, { originalName, rollNumber, sessi
   const publicId = [
     sanitizeSegment(sessionId, 'unassigned'),
     sanitizeSegment(rollNumber, 'roll'),
-    Date.now(),
+    randomUUID(),
     sanitizeSegment(path.basename(originalName || 'sheet'), 'sheet'),
   ].join('-');
 
@@ -68,19 +70,36 @@ const fetchAnswerSheetMedia = async (sheet) => {
   const url = sheet?.fileUrl;
   if (!url) return null;
 
-  const response = await axios.get(url, {
-    responseType: 'arraybuffer',
-    timeout: 45_000,
-    maxContentLength: 20 * 1024 * 1024,
-  });
+  let response;
+  try {
+    response = await axios.get(url, {
+      responseType: 'arraybuffer',
+      timeout: 45_000,
+      maxContentLength: limits.maxAnswerSheetBytes,
+    });
+  } catch (err) {
+    throw Object.assign(new Error('Could not download the stored answer sheet, or it exceeds the supported size.'), { statusCode: 502, cause: err });
+  }
   const buffer = Buffer.from(response.data);
   if (!buffer.length) return null;
+  if (buffer.length > limits.maxAnswerSheetBytes) {
+    throw Object.assign(new Error('Stored answer sheet exceeds the supported download size.'), { statusCode: 413 });
+  }
+  const mimeType = validateBuffer(buffer, sheet.originalFilename, guessMime(sheet, response.headers['content-type'], url));
 
   return {
-    mimeType: guessMime(sheet, response.headers['content-type'], url),
+    mimeType,
     base64: buffer.toString('base64'),
     byteLength: buffer.length,
   };
 };
 
-module.exports = { uploadAnswerSheetFile, fetchAnswerSheetMedia };
+const deleteAnswerSheetFile = async (storedFile) => {
+  if (storedFile?.publicId) {
+    await cloudinary.uploader.destroy(storedFile.publicId, {
+      resource_type: storedFile.resourceType || 'image',
+    });
+  }
+};
+
+module.exports = { uploadAnswerSheetFile, fetchAnswerSheetMedia, deleteAnswerSheetFile };
