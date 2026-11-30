@@ -247,6 +247,38 @@ test('an override loses safely when another write changed the report version', a
   expect(res.status).toHaveBeenCalledWith(409);
 });
 
+test('saving several marks flags only rows whose scores changed', async () => {
+  const reportId = '507f1f77bcf86cd799439014';
+  const report = { _id: reportId, teacherId, answerSheetId: sheetId, __v: 0, totalMarks: 4,
+    questionEvals: [
+      { questionNumber: 1, maxMarks: 2, marksAwarded: 1, originalMarksAwarded: 1, isOverridden: false },
+      { questionNumber: 2, maxMarks: 2, marksAwarded: 1, originalMarksAwarded: 1, isOverridden: false },
+    ] };
+  EvaluationReport.findById.mockResolvedValue(report);
+  AnswerSheet.findById.mockResolvedValue({ status: 'evaluated', evaluationId: reportId });
+  EvaluationReport.findOneAndUpdate.mockImplementation(async () => report);
+  await overrideMarks({ params: { reportId }, teacher: { _id: teacherId }, body: {
+    overrides: [{ questionNumber: 1, marksAwarded: 1 }, { questionNumber: 2, marksAwarded: 2 }],
+  } }, makeResponse(), jest.fn());
+  expect(report.questionEvals.map((row) => row.isOverridden)).toEqual([false, true]);
+  expect(report.questionEvals.map((row) => row.originalMarksAwarded)).toEqual([1, 1]);
+});
+
+test('restoring the original score clears its override label', async () => {
+  const reportId = '507f1f77bcf86cd799439014';
+  const report = { _id: reportId, teacherId, answerSheetId: sheetId, __v: 0, totalMarks: 2,
+    questionEvals: [{ questionNumber: 1, maxMarks: 2, marksAwarded: 2,
+      originalMarksAwarded: 1, overriddenMarks: 2, isOverridden: true }] };
+  EvaluationReport.findById.mockResolvedValue(report);
+  AnswerSheet.findById.mockResolvedValue({ status: 'evaluated', evaluationId: reportId });
+  EvaluationReport.findOneAndUpdate.mockImplementation(async () => report);
+  await overrideMarks({ params: { reportId }, teacher: { _id: teacherId }, body: {
+    overrides: [{ questionNumber: 1, marksAwarded: 1 }],
+  } }, makeResponse(), jest.fn());
+  expect(report.questionEvals[0].isOverridden).toBe(false);
+  expect(report.questionEvals[0].overriddenMarks).toBeUndefined();
+});
+
 test('finalizing an existing project returns its original session without generating or writing', async () => {
   Project.findById.mockResolvedValue({ _id: sessionId, teacherId, generatedQuestions: [] });
   ExamSession.findOne.mockResolvedValue({ _id: sessionId, projectId: sessionId, questions: [], status: 'finalized' });

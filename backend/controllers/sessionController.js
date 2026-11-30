@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const ExamSession = require('../models/ExamSession');
 const SourceDocument = require('../models/sourceDocument');
 const { generateModelAnswers } = require('../services/answerGenerationService');
-const { validateAnswer, validateAnswerKey, applyDraft } = require('../utils/answerKey');
+const { validateAnswer, validateAnswerKey, applyDraft, mcqLetter } = require('../utils/answerKey');
 const { buildQuestionPaperLatex, buildAnswerKeyLatex } = require('../services/latexExportService');
 const { compileLatexToPdf } = require('../services/latexCompileService');
 const { sanitizeFilename } = require('../utils/latexEscape');
@@ -174,10 +174,29 @@ const generateAnswerDraft = async (req, res, next) => {
     if (!approved.length) throw errorWithStatus('Approve questions before generating answers.', 400);
     const reusable = approved.filter((q) => (q.answerStatus || 'pending') === 'pending' && !validateAnswer(q).length);
     for (const q of reusable) q.answerStatus = 'draft';
+    let localDrafts = 0;
+    for (const q of approved) {
+      if (q.type !== 'MCQ' || q.answerSource === 'teacher' || q.answerStatus === 'approved' ||
+          ((q.answerStatus || 'pending') !== 'pending' && !validateAnswer(q).length)) continue;
+      const letter = mcqLetter(q.correctAnswer, q.options || []);
+      if (!letter) continue;
+      const option = q.options[letter.charCodeAt(0) - 65];
+      const answer = {
+        correctAnswer: letter,
+        modelAnswer: String(option).replace(/^[A-D][.):]\s*/i, '').trim(),
+        markingCriteria: [{ point: 'Correct option identified', marks: Number(q.marks) }],
+        explanation: q.explanation || '',
+        acceptedAnswers: [],
+      };
+      if (validateAnswer({ ...q.toObject(), ...answer }).length) continue;
+      applyDraft(q, answer, 'generated');
+      q.answerProvider = 'local';
+      localDrafts += 1;
+    }
     const missing = approved.filter((q) => q.answerSource !== 'teacher' && q.answerStatus !== 'approved' &&
       ((q.answerStatus || 'pending') === 'pending' || validateAnswer(q).length));
     if (!missing.length) {
-      const saved = reusable.length ? await saveDraftVersion(project) : project;
+      const saved = reusable.length || localDrafts ? await saveDraftVersion(project) : project;
       return res.json({ success: true, draft: answerDraft(saved), message: 'No answers need generation; review the saved drafts.' });
     }
     const sourceDocuments = await collectSourceDocuments(project);
@@ -257,6 +276,27 @@ const approveAnswerDraft = async (req, res, next) => {
     if (errors.length) throw errorWithStatus(errors.join('; '), 400);
     if (question.answerStatus !== 'draft') throw errorWithStatus('Save an answer draft before approving it.', 400);
     question.answerStatus = 'approved';
+    const saved = await saveDraftVersion(project);
+    res.json({ success: true, draft: answerDraft(saved) });
+  } catch (err) { handleAnswerError(err, res, next); }
+};
+
+const approveAllAnswerDrafts = async (req, res, next) => {
+  try {
+    const project = await loadOwnedProject(req.params.projectId, req.teacher._id);
+    await ensureNotFinalized(project);
+    if (Number(req.body.version) !== project.__v) throw errorWithStatus('The project changed. Reload the answer key and retry.', 409);
+    const approvedQuestions = project.generatedQuestions.filter((q) => q.approved);
+    if (!approvedQuestions.length) throw errorWithStatus('Approve questions before approving answers.', 400);
+    const incomplete = approvedQuestions.filter((q) => q.answerStatus !== 'approved' &&
+      (q.answerStatus !== 'draft' || validateAnswer(q).length));
+    if (incomplete.length) {
+      const numbers = incomplete.map((q) => approvedQuestions.indexOf(q) + 1).join(', ');
+      throw errorWithStatus(`Save or correct the answer drafts for question(s) ${numbers} before approving all.`, 400);
+    }
+    const pending = approvedQuestions.filter((q) => q.answerStatus === 'draft');
+    if (!pending.length) return res.json({ success: true, draft: answerDraft(project) });
+    for (const q of pending) q.answerStatus = 'approved';
     const saved = await saveDraftVersion(project);
     res.json({ success: true, draft: answerDraft(saved) });
   } catch (err) { handleAnswerError(err, res, next); }
@@ -393,6 +433,7 @@ module.exports = {
   generateAnswerDraft,
   saveAnswerDraft,
   approveAnswerDraft,
+  approveAllAnswerDrafts,
   listSessions,
   getSession,
   exportQuestionPaper,

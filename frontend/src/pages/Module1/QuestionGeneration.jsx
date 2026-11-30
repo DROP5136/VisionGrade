@@ -219,7 +219,7 @@ export default function QuestionGeneration() {
                     </div>
 
                     {/* Rows */}
-                    {QUESTION_TYPES.map((qt) => {
+                    {QUESTION_TYPES.filter((qt) => !examInfo.questionType || examInfo.questionType === 'Mixed' || qt === examInfo.questionType).map((qt) => {
                       const data = examInfo.questionTypes[qt];
                       const total = data.count * data.marks;
                       

@@ -615,12 +615,14 @@ export const useAppStore = create((set, get) => ({
     set({ topicsLoading: true, topicsError: null, topicsSaved: false });
     try {
       const data = await topicApi.detect(projectId);
-      set({
-        topics:          data.topics,           // already has isSelected: true
+      set((s) => ({
+        topics:          data.topics.map((t) => ({ ...t,
+          difficulty: t.difficulty && t.difficulty !== 'Mixed' ? t.difficulty : (s.examInfo.difficulty || 'Mixed'),
+        })),
         detectedSubject: data.detectedSubject,
         llmProvider:     data.provider,
         topicsLoading:   false,
-      });
+      }));
       return data.topics;
     } catch (err) {
       set({
@@ -669,7 +671,10 @@ export const useAppStore = create((set, get) => ({
     try {
       const data = await topicApi.get(projectId);
       const patch = {
-        topics: data.topics || [],
+        topics: (data.topics || []).map((t) => ({ ...t,
+          difficulty: !data.generatedQuestions?.length && (!t.difficulty || t.difficulty === 'Mixed')
+            ? (get().examInfo.difficulty || 'Mixed') : t.difficulty,
+        })),
         detectedSubject: data.detectedSubject,
         generationProvider: data.generationProvider || null,
         topicsError: null,
@@ -706,15 +711,17 @@ export const useAppStore = create((set, get) => ({
     }),
 
   setQuestionType: (type, patch) =>
-    set((s) => ({
-      examInfo: {
+    set((s) => {
+      const examInfo = {
         ...s.examInfo,
         questionTypes: {
           ...s.examInfo.questionTypes,
           [type]: { ...s.examInfo.questionTypes[type], ...patch },
         },
-      },
-    })),
+      };
+      persistWorkflow({ projectId: s.projectId, m1CompletedStep: s.m1CompletedStep, examInfo });
+      return { examInfo };
+    }),
 
   // ─── Update per-topic config (marks, weightage, difficulty) ──────────────────
   updateTopicConfig: (id, patch) =>
@@ -734,7 +741,7 @@ export const useAppStore = create((set, get) => ({
         topicName:     t.name,
         weightage:     t.weightage     || 0,
         marks:         t.marks         || 0,
-        difficulty:    t.difficulty    || 'Mixed',
+        difficulty:    t.difficulty && t.difficulty !== 'Mixed' ? t.difficulty : (s.examInfo.difficulty || 'Mixed'),
         // Used server-side to retrieve the PDF passages for this topic.
         description:   t.description   || '',
         keywords:      t.keywords      || [],

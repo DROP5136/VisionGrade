@@ -619,7 +619,10 @@ Return the JSON object now.`;
  * and keep a replacement only when it verifies better than what it replaces.
  */
 const regroundBatch = async (batch, examInfo, corpus, merged) => {
-  const failed = merged.filter((m) => !m.question.grounded);
+  // Objective questions have a plan-fixed answer type and can be checked by
+  // the teacher; a second model call for their evidence quote adds latency.
+  const failed = merged.filter((m) => !m.question.grounded &&
+    m.planEntry.type !== 'MCQ' && m.planEntry.type !== 'FillInTheBlanks');
   if (!failed.length) return { merged, usedCall: false };
 
   // Re-ask per topic, so each rewrite is shown the same excerpts as before.

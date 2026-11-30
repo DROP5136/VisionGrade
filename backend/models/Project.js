@@ -75,6 +75,8 @@ const projectSchema = new mongoose.Schema({
   examInfo: {
     examTitle:       { type: String },
     subject:         { type: String },
+    questionType:    { type: String, enum: ['MCQ', 'ShortAnswer', 'MediumAnswer', 'LongAnswer', 'Mixed'] },
+    difficulty:      { type: String, enum: ['Easy', 'Medium', 'Hard', 'Mixed'] },
     totalMarks:      { type: Number, default: 100 },
     durationMinutes: { type: Number, default: 90 },
     instructions:    [{ type: String }],

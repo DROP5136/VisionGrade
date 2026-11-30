@@ -8,7 +8,7 @@ const Project = require('../models/Project');
 const ExamSession = require('../models/ExamSession');
 const SourceDocument = require('../models/sourceDocument');
 const { generateModelAnswers } = require('../services/answerGenerationService');
-const { getAnswerDraft, generateAnswerDraft, saveAnswerDraft, approveAnswerDraft, finalizeSession } = require('../controllers/sessionController');
+const { getAnswerDraft, generateAnswerDraft, saveAnswerDraft, approveAnswerDraft, approveAllAnswerDrafts, finalizeSession } = require('../controllers/sessionController');
 const { validateAnswer } = require('../utils/answerKey');
 
 const teacherId = '507f1f77bcf86cd799439011';
@@ -101,6 +101,18 @@ test('an existing valid answer is reused as a review draft without calling a pro
   expect(existing.answerStatus).toBe('draft');
 });
 
+test('MCQ answer draft uses the generated key without a second model call', async () => {
+  const record = project(question(q1, 'MCQ'));
+  Project.findById.mockResolvedValue(record);
+  Project.findOneAndUpdate.mockImplementation(async () => record);
+  const res = response();
+  await generateAnswerDraft(request(), res, jest.fn());
+  expect(generateModelAnswers).not.toHaveBeenCalled();
+  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+  expect(record.generatedQuestions[0].markingCriteria).toEqual([{ point: 'Correct option identified', marks: 2 }]);
+  expect(record.generatedQuestions[0].answerStatus).toBe('draft');
+});
+
 test('manual drafts survive reload and invalid drafts cannot be approved', async () => {
   const record = project(question(q1));
   Project.findById.mockResolvedValue(record);
@@ -133,6 +145,39 @@ test('valid saved draft can be approved and finalized once', async () => {
     expect(res.status).toHaveBeenCalledWith(200);
     expect(ExamSession.create).toHaveBeenCalledTimes(1);
   } finally { startSession.mockRestore(); }
+});
+
+test('approve all saves every valid draft in one versioned update', async () => {
+  const first = question(q1);
+  const second = question(q2);
+  for (const q of [first, second]) {
+    q.answerStatus = 'draft';
+    q.modelAnswer = 'Correct explanation';
+    q.markingCriteria = [{ point: 'Correct concept', marks: 2 }];
+  }
+  const record = project(first, second);
+  Project.findById.mockResolvedValue(record);
+  Project.findOneAndUpdate.mockImplementation(async () => { record.__v += 1; return record; });
+  const res = response();
+  await approveAllAnswerDrafts(request({ version: 0 }), res, jest.fn());
+  expect(Project.findOneAndUpdate).toHaveBeenCalledTimes(1);
+  expect(res.json.mock.calls[0][0].draft.questions.map((q) => q.answerStatus)).toEqual(['approved', 'approved']);
+});
+
+test('approve all rejects incomplete drafts without approving any answer', async () => {
+  const first = question(q1);
+  first.answerStatus = 'draft';
+  first.modelAnswer = 'Correct explanation';
+  first.markingCriteria = [{ point: 'Correct concept', marks: 2 }];
+  const second = question(q2);
+  second.answerStatus = 'draft';
+  const record = project(first, second);
+  Project.findById.mockResolvedValue(record);
+  const res = response();
+  await approveAllAnswerDrafts(request({ version: 0 }), res, jest.fn());
+  expect(res.status).toHaveBeenCalledWith(400);
+  expect(first.answerStatus).toBe('draft');
+  expect(Project.findOneAndUpdate).not.toHaveBeenCalled();
 });
 
 test('stale draft saves and finalization claims cannot overwrite newer work', async () => {

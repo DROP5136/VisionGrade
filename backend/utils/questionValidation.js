@@ -27,6 +27,10 @@ const validateGenerationConfig = (examInfo, topics) => {
     throw invalid('Question counts and marks are required.');
   }
   if (Object.keys(questionTypes).some((type) => !TYPES.includes(type))) throw invalid('Unknown question type in the blueprint.');
+  if (examInfo.questionType && examInfo.questionType !== 'Mixed' && !TYPES.includes(examInfo.questionType)) {
+    throw invalid('Choose a valid question type.');
+  }
+  if (examInfo.difficulty && !DIFFICULTIES.includes(examInfo.difficulty)) throw invalid('Choose a valid difficulty.');
   let count = 0;
   let marks = 0;
   for (const [type, config] of Object.entries(questionTypes)) {
@@ -35,6 +39,9 @@ const validateGenerationConfig = (examInfo, topics) => {
     }
     count += config.count;
     marks += config.count * config.marks;
+    if (examInfo.questionType && examInfo.questionType !== 'Mixed' && type !== examInfo.questionType && config.count > 0) {
+      throw invalid(`Only ${examInfo.questionType} questions were selected in exam details.`);
+    }
   }
   if (count < 1 || count > MAX_QUESTIONS) throw invalid(`Choose 1–${MAX_QUESTIONS} questions in total.`);
   if (marks !== examInfo.totalMarks) throw invalid(`Question marks total ${marks}; exam total is ${examInfo.totalMarks}. Make them equal.`, 422);

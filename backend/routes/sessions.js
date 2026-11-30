@@ -7,6 +7,7 @@ const {
   generateAnswerDraft,
   saveAnswerDraft,
   approveAnswerDraft,
+  approveAllAnswerDrafts,
   listSessions,
   getSession,
   exportQuestionPaper,
@@ -16,6 +17,7 @@ const {
 router.get('/', protect, listSessions);
 router.get('/answer-key/:projectId', protect, getAnswerDraft);
 router.post('/answer-key/:projectId/generate', protect, generateAnswerDraft);
+router.post('/answer-key/:projectId/approve-all', protect, approveAllAnswerDrafts);
 router.patch('/answer-key/:projectId/:questionId', protect, saveAnswerDraft);
 router.post('/answer-key/:projectId/:questionId/approve', protect, approveAnswerDraft);
 router.post('/finalize/:projectId', protect, finalizeSession);

@@ -11,6 +11,7 @@
  */
 
 const { escapeLatex } = require('../utils/latexEscape');
+const { stepMarkQuestion } = require('./evaluationService');
 
 const esc = (s) => escapeLatex(s ?? '');
 
@@ -291,14 +292,31 @@ const buildReportHeader = (report, session) => {
 };
 
 /** One scored question — student's answer, marks, and the step-marking breakdown behind the score. */
-const buildScoredQuestion = (row) => {
+const originalAwardedForReport = (row, question) => {
+  if (row.originalMarksAwarded != null && Number.isFinite(Number(row.originalMarksAwarded))) {
+    return Number(row.originalMarksAwarded);
+  }
+  if (Array.isArray(row.criteriaBreakdown) && row.criteriaBreakdown.length) {
+    return row.criteriaBreakdown.reduce((sum, criterion) => sum + Number(criterion.marksAwarded || 0), 0);
+  }
+  if (!String(row.studentAnswer || '').trim()) return 0;
+  if (question && ['MCQ', 'FillInTheBlanks'].includes(question.type)) {
+    try { return stepMarkQuestion(question, {}, row.studentAnswer).marksAwarded; }
+    catch { return null; }
+  }
+  return null;
+};
+
+const buildScoredQuestion = (row, question) => {
   const maxMarks = row.maxMarks ?? 0;
   const awarded  = row.isOverridden ? (row.overriddenMarks ?? row.marksAwarded) : row.marksAwarded;
+  const original = originalAwardedForReport(row, question);
+  const wasChanged = row.isOverridden && (original === null || Number(awarded) !== original);
   const marksStr = `${awarded}/${maxMarks} mark${maxMarks === 1 ? '' : 's'}`;
 
   let block = `\\noindent\\textbf{Q${row.questionNumber}.}\\quad`;
   block    += `{\\bfseries\\textcolor{vgblue}{${esc(marksStr)}}}`;
-  if (row.isOverridden) block += `{\\small\\textcolor{vggrey}{~(overridden by faculty)}}`;
+  if (wasChanged) block += `{\\small\\textcolor{vggrey}{~(overridden by faculty)}}`;
   block    += `\n\\par\n`;
   block    += `\\noindent ${tex(row.questionText)}\n\\par\n`;
 
@@ -330,8 +348,9 @@ const buildScoredQuestion = (row) => {
 
 const buildEvaluationReportLatex = (report, session) => {
   const rows = report.questionEvals || [];
+  const questionsByNumber = new Map((session?.questions || []).map((q) => [Number(q.questionNumber), q]));
   const body = rows.length
-    ? rows.map(buildScoredQuestion).join('\n')
+    ? rows.map((row) => buildScoredQuestion(row, questionsByNumber.get(Number(row.questionNumber)))).join('\n')
     : '\\textit{No questions were evaluated for this sheet.}\n';
 
   return `${PREAMBLE}

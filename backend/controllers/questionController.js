@@ -271,12 +271,18 @@ const generateQuestionsHandler = async (req, res, next) => {
       examInfo: {
         examTitle:       examInfo.examTitle,
         subject:         examInfo.subject || project.subject || project.detectedSubject || '',
+        questionType:    examInfo.questionType || 'Mixed',
+        difficulty:      examInfo.difficulty || 'Mixed',
         totalMarks:      examInfo.totalMarks,
         durationMinutes: examInfo.durationMinutes || 90,
         instructions:    examInfo.instructions || [],
         questionTypes:   examInfo.questionTypes || {},
       },
-      topics: enrichTopics(topics, project),
+      topics: enrichTopics(topics, project).map((topic) => ({
+        ...topic,
+        difficulty: topic.difficulty && topic.difficulty !== 'Mixed'
+          ? topic.difficulty : (examInfo.difficulty || 'Mixed'),
+      })),
     };
 
     const result = await generateQuestions(config, sourceDocuments);

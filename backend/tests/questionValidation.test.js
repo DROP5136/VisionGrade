@@ -36,6 +36,11 @@ test('a feasible allocation fills every topic without overrun', () => {
   expect(plan.assignments.map((entry) => entry.questions.reduce((sum, q) => sum + q.marks, 0))).toEqual([10, 10, 5]);
 });
 
+test('a selected question type excludes other types in the blueprint', () => {
+  const config = { ...exam({ MCQ: { count: 1, marks: 1 }, LongAnswer: { count: 1, marks: 5 } }, 6), questionType: 'MCQ' };
+  expect(() => validateGenerationConfig(config, [topic('A', 6)])).toThrow(/Only MCQ/);
+});
+
 test('a missing provider question rejects the entire planned paper', () => {
   const plan = buildQuestionPlan(exam({ MCQ: { count: 2, marks: 1 } }, 2), [topic('A', 2)]);
   expect(() => assertCompletePaper(plan, [{ question: { questionText: 'First' } }])).toThrow(/incomplete paper/);

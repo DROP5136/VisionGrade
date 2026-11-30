@@ -16,6 +16,7 @@ const questionEvalSchema = new mongoose.Schema({
   studentAnswer:  { type: String },
   maxMarks:       { type: Number, required: true },
   marksAwarded:   { type: Number, required: true },
+  originalMarksAwarded: { type: Number },
   isOverridden:   { type: Boolean, default: false },
   overriddenMarks:{ type: Number },
   matchedKeywords: [{ type: String }],

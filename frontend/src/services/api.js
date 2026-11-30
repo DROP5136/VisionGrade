@@ -107,6 +107,7 @@ export const sessionApi = {
   generateAnswerDraft: (projectId) => api.post(`/sessions/answer-key/${projectId}/generate`, null, { timeout: LLM_BATCH_TIMEOUT }).then((r) => r.data),
   saveAnswerDraft: (projectId, questionId, payload) => api.patch(`/sessions/answer-key/${projectId}/${questionId}`, payload).then((r) => r.data),
   approveAnswerDraft: (projectId, questionId, version) => api.post(`/sessions/answer-key/${projectId}/${questionId}/approve`, { version }).then((r) => r.data),
+  approveAllAnswerDrafts: (projectId, version) => api.post(`/sessions/answer-key/${projectId}/approve-all`, { version }).then((r) => r.data),
   finalize: (projectId) =>
     api.post(`/sessions/finalize/${projectId}`, null, { timeout: LLM_BATCH_TIMEOUT })
       .then((r) => r.data),

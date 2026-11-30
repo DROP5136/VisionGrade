@@ -87,10 +87,13 @@ export default function EvaluationPage() {
 
   const handleSaveOverrides = async () => {
     if (!selectedReport) return;
-    const overrides = (selectedReport.questionEvals || []).map((row) => ({
-      questionNumber: row.questionNumber,
-      marksAwarded: Number(draftMarks[row.questionNumber] ?? row.marksAwarded),
-    }));
+    const overrides = (selectedReport.questionEvals || [])
+      .filter((row) => Number(draftMarks[row.questionNumber] ?? row.marksAwarded) !== Number(row.marksAwarded))
+      .map((row) => ({
+        questionNumber: row.questionNumber,
+        marksAwarded: Number(draftMarks[row.questionNumber]),
+      }));
+    if (!overrides.length) return;
     setBusy(true);
     setError('');
     try {
@@ -139,6 +142,8 @@ export default function EvaluationPage() {
   }
 
   const avgScore = evaluationSummary?.averagePercentage ?? 0;
+  const hasMarkChanges = (selectedReport?.questionEvals || []).some((row) =>
+    Number(draftMarks[row.questionNumber] ?? row.marksAwarded) !== Number(row.marksAwarded));
   const top = evaluationReports.reduce((best, r) => (!best || r.percentage > best.percentage ? r : best), null);
 
   return (
@@ -309,7 +314,7 @@ export default function EvaluationPage() {
                       </div>
                     ))}
                   </div>
-                  <Button className="mt-4 w-full" onClick={handleSaveOverrides} loading={busy}>
+                  <Button className="mt-4 w-full" onClick={handleSaveOverrides} loading={busy} disabled={!hasMarkChanges}>
                     Save mark overrides
                   </Button>
                 </Card>

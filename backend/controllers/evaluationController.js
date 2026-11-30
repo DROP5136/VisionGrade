@@ -73,7 +73,7 @@ const persistEvaluation = async ({ session, sheet, graded }) => {
     totalMarks: graded.totalMarks,
     marksObtained: graded.marksObtained,
     percentage: graded.percentage,
-    questionEvals: graded.questionEvals,
+    questionEvals: graded.questionEvals.map((row) => ({ ...row, originalMarksAwarded: row.marksAwarded })),
     provider: graded.provider,
     status: 'evaluated',
   };
@@ -293,9 +293,11 @@ const overrideMarks = async (req, res, next) => {
       if (!patch) return row;
       const max = Number(row.maxMarks) || 0;
       const awarded = Math.max(0, Math.min(max, Number(patch.marksAwarded)));
+      if (awarded === Number(row.marksAwarded)) return row;
+      if (row.originalMarksAwarded == null) row.originalMarksAwarded = row.marksAwarded;
       row.marksAwarded = awarded;
-      row.isOverridden = true;
-      row.overriddenMarks = awarded;
+      row.isOverridden = awarded !== Number(row.originalMarksAwarded);
+      row.overriddenMarks = row.isOverridden ? awarded : undefined;
       if (typeof patch.feedback === 'string') row.feedback = patch.feedback;
       return row;
     });

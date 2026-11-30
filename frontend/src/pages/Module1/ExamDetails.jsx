@@ -18,7 +18,7 @@ const INPUT_CLS = 'w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py
 const LABEL_CLS = 'mb-1.5 block text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500';
 
 const SEMESTERS = ['I Semester','II Semester','III Semester','IV Semester','V Semester','VI Semester','VII Semester','VIII Semester'];
-const Q_TYPES   = ['MCQ','Theory','Mixed'];
+const Q_TYPES   = ['MCQ','ShortAnswer','MediumAnswer','LongAnswer','Mixed'];
 const DIFFS     = ['Easy','Medium','Hard','Mixed'];
 
 function ToggleGroup({ options, value, onChange, colorMap = {} }) {
@@ -52,12 +52,13 @@ export default function ExamDetails() {
   const navigate      = useNavigate();
   const completeM1Step = useAppStore((s) => s.completeM1Step);
   const setExamInfo    = useAppStore((s) => s.setExamInfo);
+  const examInfo       = useAppStore((s) => s.examInfo);
 
   const [form, setForm] = useState({
-    examName: '', subject: '', subjectCode: '',
+    examName: examInfo.examTitle || '', subject: examInfo.subject || '', subjectCode: '',
     academicYear: '2025–26', semester: 'IV Semester',
-    session: '', totalMarks: 100,
-    questionType: 'Mixed', difficulty: 'Mixed',
+    session: '', totalMarks: examInfo.totalMarks || 100,
+    questionType: examInfo.questionType || 'Mixed', difficulty: examInfo.difficulty || 'Mixed',
   });
   const [errors, setErrors] = useState({});
 
@@ -78,6 +79,10 @@ export default function ExamDetails() {
       examTitle:       form.examName,
       subject:         form.subject,
       totalMarks:      form.totalMarks,
+      questionType:    form.questionType,
+      difficulty:      form.difficulty,
+      questionTypes: Object.fromEntries(Object.entries(examInfo.questionTypes).map(([type, config]) =>
+        [type, { ...config, count: form.questionType === 'Mixed' || type === form.questionType ? config.count : 0 }])),
     });
     completeM1Step(1);
     navigate('/module1/upload');

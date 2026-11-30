@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../../components/layout/Navbar';
 import Sidebar from '../../components/layout/Sidebar';
@@ -20,10 +20,24 @@ export default function AnswerKeyReview() {
   const [edits, setEdits] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const loadingProject = useRef(null);
 
   useEffect(() => {
     if (!projectId) return;
-    sessionApi.getAnswerDraft(projectId).then((data) => setDraft(data.draft)).catch((err) => setError(errorText(err)));
+    if (loadingProject.current === projectId) return;
+    loadingProject.current = projectId;
+    setBusy(true);
+    sessionApi.getAnswerDraft(projectId)
+      .then(async (data) => {
+        const current = data.draft;
+        setDraft(current);
+        if (!current.finalized && current.questions?.some((q) => q.answerStatus === 'pending' || q.errors?.length)) {
+          const generated = await sessionApi.generateAnswerDraft(projectId);
+          setDraft(generated.draft);
+        }
+      })
+      .catch((err) => setError(errorText(err)))
+      .finally(() => setBusy(false));
   }, [projectId]);
 
   const edit = (id, patch) => setEdits((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
@@ -63,6 +77,7 @@ export default function AnswerKeyReview() {
   const questions = draft?.questions || [];
   const hasUnsavedEdits = Object.keys(edits).length > 0;
   const allApproved = questions.length > 0 && questions.every((q) => q.answerStatus === 'approved' && !q.errors.length);
+  const unapprovedCount = questions.filter((q) => q.answerStatus !== 'approved').length;
 
   return (
     <div className={PAGE_BG}>
@@ -73,14 +88,23 @@ export default function AnswerKeyReview() {
           <div className="mx-auto max-w-5xl space-y-5 pb-12">
             <div>
               <h1 className="text-2xl font-bold text-slate-900">Review Answer Key</h1>
-              <p className="mt-1 text-sm text-slate-600">Save each answer, review its criteria, then approve it before finalizing the exam.</p>
+              <p className="mt-1 text-sm text-slate-600">Answers and marking criteria are generated automatically. You can edit them before approval.</p>
             </div>
             {!projectId && <p className="text-sm text-rose-700">Open a project before reviewing its answer key.</p>}
+            {busy && !draft && <p className="text-sm text-slate-600">Loading answer key...</p>}
+            {busy && draft && questions.some((q) => q.answerStatus === 'pending') &&
+              <p className="text-sm text-blue-700">Generating written answers and marking criteria...</p>}
             {(error || finalizeError) && <p className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error || finalizeError}</p>}
             {draft && !draft.finalized && (
-              <Button onClick={() => run(() => sessionApi.generateAnswerDraft(projectId))} disabled={busy || !questions.length || hasUnsavedEdits}>
-                Generate missing answers
-              </Button>
+              <div className="flex flex-wrap gap-3">
+                <Button onClick={() => run(() => sessionApi.generateAnswerDraft(projectId))} disabled={busy || !questions.length || hasUnsavedEdits}>
+                  Regenerate missing answers
+                </Button>
+                <Button onClick={() => run(() => sessionApi.approveAllAnswerDrafts(projectId, draft.version))}
+                  disabled={busy || !unapprovedCount || hasUnsavedEdits}>
+                  Approve all answers ({unapprovedCount})
+                </Button>
+              </div>
             )}
             {questions.map((question, index) => {
               const value = { ...question, ...edits[question.id] };
