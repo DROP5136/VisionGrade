@@ -6,8 +6,10 @@ import PageContainer from '../../components/layout/PageContainer';
 import Card          from '../../components/common/Card';
 import Button        from '../../components/common/Button';
 import EmptyState    from '../../components/common/EmptyState';
+import SessionSelector from '../../components/common/SessionSelector';
 import { useAppStore } from '../../store/useAppStore';
 import { PAGE_BG } from '../../utils/theme';
+import { formatPercent } from '../../utils/formatPercent';
 
 const scoreColor = (s) =>
   s >= 80 ? 'text-emerald-700' : s >= 60 ? 'text-amber-700' : 'text-rose-600';
@@ -27,7 +29,7 @@ export default function FinalReport() {
   }, [examSessions.length, loadSessionsFromBackend]);
 
   useEffect(() => {
-    if (selectedSessionId) loadEvaluationReports(selectedSessionId);
+    loadEvaluationReports(selectedSessionId);
   }, [selectedSessionId, loadEvaluationReports]);
 
   const avgScore = evaluationSummary?.averagePercentage ?? 0;
@@ -58,11 +60,12 @@ export default function FinalReport() {
         <div className="flex flex-col gap-6 lg:flex-row">
           <Sidebar />
           <div className="flex-1 min-w-0">
+            <div className="mb-5"><SessionSelector /></div>
             <div className="mb-5 flex items-center gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.07] px-5 py-4">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
               <div className="min-w-0">
                 <p className="font-semibold text-slate-900">
-                  {evaluationReports.length ? 'Evaluation complete — class report ready' : 'No evaluations yet'}
+                  {!selectedSessionId ? 'Select an exam session' : evaluationReports.length ? 'Evaluation complete — class report ready' : 'No evaluations yet'}
                 </p>
                 <p className="mt-0.5 text-xs text-slate-500">
                   {evaluationReports.length} students evaluated
@@ -71,19 +74,19 @@ export default function FinalReport() {
               </div>
             </div>
 
-            {!evaluationReports.length ? (
+            {!selectedSessionId || !evaluationReports.length ? (
               <EmptyState
                 icon={BarChart3}
-                title="Score answer sheets first"
-                description="Upload sheets, review the photo, then score against the answer key."
+                title={selectedSessionId ? 'Score answer sheets first' : 'Select an exam session'}
+                description={selectedSessionId ? 'Upload sheets, review the photo, then score against the answer key.' : 'Choose a session above to view its final report.'}
                 action={<Button to="/module2/evaluate">Open evaluation</Button>}
               />
             ) : (
               <>
                 <div className="mb-5 grid grid-cols-3 gap-4">
                   {[
-                    { label: 'Class average', value: `${avgScore}%` },
-                    { label: 'Top score', value: topPerformer ? `${topPerformer.percentage}%` : '—' },
+                    { label: 'Class average', value: formatPercent(avgScore) },
+                    { label: 'Top score', value: topPerformer ? formatPercent(topPerformer.percentage) : '—' },
                     { label: 'Students', value: evaluationReports.length },
                   ].map((s) => (
                     <Card key={s.label}>
@@ -118,7 +121,7 @@ export default function FinalReport() {
                             <td className="px-5 py-3 font-semibold">{r.studentName || '—'}</td>
                             <td className="px-4 py-3">{r.rollNumber}</td>
                             <td className="px-4 py-3">{r.marksObtained}/{r.totalMarks}</td>
-                            <td className={`px-4 py-3 font-black ${scoreColor(r.percentage)}`}>{r.percentage}%</td>
+                            <td className={`px-4 py-3 font-black ${scoreColor(r.percentage)}`}>{formatPercent(r.percentage)}</td>
                           </tr>
                         ))}
                       </tbody>

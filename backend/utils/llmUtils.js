@@ -43,7 +43,7 @@ const LLM_BATCH_PAUSE_MS = process.env.LLM_BATCH_PAUSE_MS === undefined
  * start 404ing, list current free models with:
  *   curl https://openrouter.ai/api/v1/models | jq '.data[] | select(.id | endswith(":free"))'
  */
-const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'openai/gpt-oss-20b:free';
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'openrouter/free';
 
 /** First model in the list is tried first; later ones are used if it 404s or hits its own rate limit. */
 const OPENROUTER_VISION_MODELS = (process.env.OPENROUTER_VISION_MODEL || 'nvidia/nemotron-nano-12b-v2-vl:free,google/gemma-4-26b-a4b-it:free')

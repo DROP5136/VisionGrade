@@ -18,14 +18,22 @@ const uploadPDF = multer({
   storage: courseStorage,
   limits: { fileSize: limits.maxCoursePdfBytes, files: limits.maxCoursePdfFiles },
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype !== 'application/pdf' || path.extname(file.originalname).toLowerCase() !== '.pdf') {
-      return cb(Object.assign(new Error('Course documents must be PDF files.'), { statusCode: 415 }));
+    const extension = path.extname(file.originalname).toLowerCase();
+    const allowed = {
+      '.pdf': 'application/pdf',
+      '.ppt': 'application/vnd.ms-powerpoint',
+      '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    };
+    if (!allowed[extension] || (file.mimetype !== allowed[extension] &&
+      !(extension !== '.pdf' && file.mimetype === 'application/octet-stream'))) {
+      return cb(Object.assign(new Error('Course documents must be PDF, PPT, or PPTX files.'), { statusCode: 415 }));
     }
     cb(null, true);
   },
 }).fields([
   { name: 'pdf', maxCount: limits.maxCoursePdfFiles },
   { name: 'pdfs', maxCount: limits.maxCoursePdfFiles },
+  { name: 'documents', maxCount: limits.maxCoursePdfFiles },
 ]);
 
 let activeCourseUploads = 0;

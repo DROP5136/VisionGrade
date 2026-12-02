@@ -51,6 +51,8 @@ export default function UploadAnswerSheet() {
   const [studentName, setStudentName] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [uploadPct, setUploadPct]   = useState(0);
+  const [identityStatus, setIdentityStatus] = useState('idle');
+  const identityRequestRef = useRef(0);
 
   // 'idle' | 'uploading' | 'done' | 'error'
   const [status, setStatus]   = useState('idle');
@@ -77,9 +79,25 @@ export default function UploadAnswerSheet() {
   const pickFile = async (f) => {
     const err = await validateSelectedFile(f, uploadLimits?.formats || [], uploadLimits?.maxFileMB);
     if (err) { setErrorMsg(err); return; }
+    const requestId = ++identityRequestRef.current;
     setFile(f);
+    setRollNumber('');
+    setStudentName('');
     setErrorMsg('');
     setStatus('idle');
+    setIdentityStatus('detecting');
+    const form = new FormData();
+    form.append('pdf', f);
+    try {
+      const response = await ocrApi.detectIdentity(form);
+      if (requestId !== identityRequestRef.current) return;
+      setRollNumber(response.data?.rollNumber || '');
+      setStudentName(response.data?.studentName || '');
+      setIdentityStatus('ready');
+    } catch {
+      if (requestId !== identityRequestRef.current) return;
+      setIdentityStatus('unavailable');
+    }
   };
 
   const onInputChange = (e) => { if (e.target.files?.[0]) pickFile(e.target.files[0]); };
@@ -95,7 +113,8 @@ export default function UploadAnswerSheet() {
   const handleSubmit = async () => {
     if (!uploadLimits) { setErrorMsg('Upload limits are unavailable. Reload the page.'); return; }
     if (!file) { setErrorMsg('Please select a PDF or image file.'); return; }
-    if (!rollNumber.trim()) { setErrorMsg('Roll number is required.'); return; }
+    if (identityStatus === 'detecting') { setErrorMsg('Wait for the student details check to finish.'); return; }
+    if (!studentName.trim() || !rollNumber.trim()) { setErrorMsg('Enter the student name and roll number before uploading.'); return; }
     if (!selectedSessionId) { setErrorMsg('Select an exam session first.'); return; }
 
     setErrorMsg('');
@@ -105,7 +124,7 @@ export default function UploadAnswerSheet() {
     const form = new FormData();
     form.append('pdf', file);
     form.append('rollNumber', rollNumber.trim());
-    if (studentName.trim()) form.append('studentName', studentName.trim());
+    form.append('studentName', studentName.trim());
     if (selectedSessionId)  form.append('sessionId', selectedSessionId);
 
     try {
@@ -272,6 +291,17 @@ export default function UploadAnswerSheet() {
               <Card>
                 <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-slate-500">Student</p>
                 <h3 className="mt-1 text-base font-bold text-slate-900">Student Details</h3>
+                {file && (
+                  <p className="mt-2 text-xs text-slate-600">
+                    {identityStatus === 'detecting'
+                      ? 'Checking the sheet for the student name and roll number…'
+                      : identityStatus === 'unavailable'
+                        ? 'Student details could not be read. Enter both fields from the sheet.'
+                        : !studentName && !rollNumber
+                          ? 'Name and roll number were not found. Enter both fields from the sheet.'
+                          : 'Check the details found on the sheet. Fill any missing field or correct either field before uploading.'}
+                  </p>
+                )}
 
                 <div className="mt-4 space-y-4">
                   <div>
@@ -285,7 +315,7 @@ export default function UploadAnswerSheet() {
                         value={rollNumber}
                         onChange={(e) => setRollNumber(e.target.value)}
                         placeholder="e.g. CS2026-014"
-                        disabled={isLoading}
+                        disabled={isLoading || identityStatus === 'detecting'}
                         className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
                       />
                     </div>
@@ -293,7 +323,7 @@ export default function UploadAnswerSheet() {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Student Name <span className="text-slate-400 font-normal">(optional)</span>
+                      Student Name <span className="text-rose-500">*</span>
                     </label>
                     <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 gap-2 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100 transition">
                       <User className="h-4 w-4 shrink-0 text-slate-400" />
@@ -302,7 +332,7 @@ export default function UploadAnswerSheet() {
                         value={studentName}
                         onChange={(e) => setStudentName(e.target.value)}
                         placeholder="e.g. Aarav Sharma"
-                        disabled={isLoading}
+                        disabled={isLoading || identityStatus === 'detecting'}
                         className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
                       />
                     </div>
@@ -313,8 +343,7 @@ export default function UploadAnswerSheet() {
                 <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3">
                   <p className="text-xs font-semibold text-blue-800">Scored from the sheet photo</p>
                   <p className="mt-1 text-[11px] leading-5 text-blue-700">
-                    The file is stored and later marked by Gemini against the Module 1
-                    marking criteria.
+                    The answer sheet will be scored using the marking criteria from your question paper.
                   </p>
                 </div>
               </Card>
@@ -352,7 +381,7 @@ export default function UploadAnswerSheet() {
                       </span>
                       <button
                         type="button"
-                        onClick={(e) => { e.stopPropagation(); setFile(null); setStatus('idle'); }}
+                        onClick={(e) => { e.stopPropagation(); identityRequestRef.current += 1; setFile(null); setRollNumber(''); setStudentName(''); setIdentityStatus('idle'); setStatus('idle'); }}
                         className="rounded-full p-0.5 text-slate-400 hover:text-rose-500 transition-colors"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -407,7 +436,7 @@ export default function UploadAnswerSheet() {
                     >
                       <div className="flex justify-between text-[10px] font-semibold text-slate-600">
                         <span>Uploading…</span>
-                        <span>{uploadPct}%</span>
+                        <span>{Math.round(uploadPct)}%</span>
                       </div>
                       <ProgressBar value={uploadPct} tone="blue" height="h-1.5" showValue={false} />
                     </motion.div>
@@ -428,7 +457,7 @@ export default function UploadAnswerSheet() {
                   {answerSheets.length} student{answerSheets.length === 1 ? '' : 's'} uploaded
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  Original files are kept on Cloudinary (free tier) so you can re-open them later.
+                  You can reopen the original answer sheets here whenever you need them.
                 </p>
                 <div className="mt-4 divide-y divide-slate-100">
                   {answerSheets.map((sheet) => (
@@ -482,12 +511,12 @@ export default function UploadAnswerSheet() {
               </Button>
               <Button
                 onClick={handleSubmit}
-                disabled={!file || !rollNumber.trim() || isLoading}
+                disabled={!file || !rollNumber.trim() || !studentName.trim() || identityStatus === 'detecting' || isLoading}
                 icon={isLoading
                   ? <Loader2 className="h-4 w-4 animate-spin" />
                   : <Upload className="h-4 w-4" />}
               >
-                {status === 'uploading' ? `Uploading (${uploadPct}%)` : 'Upload sheet'}
+                {identityStatus === 'detecting' ? 'Checking details…' : status === 'uploading' ? `Uploading (${Math.round(uploadPct)}%)` : 'Confirm details & upload'}
               </Button>
             </div>
           </div>

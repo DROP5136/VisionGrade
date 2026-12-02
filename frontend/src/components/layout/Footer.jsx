@@ -14,9 +14,9 @@ export default function Footer() {
       <div className="mx-auto grid w-full max-w-7xl gap-8 px-4 py-14 sm:px-6 lg:grid-cols-[1.3fr,1fr,1fr] lg:px-8">
         <div>
           <p className="text-sm uppercase tracking-[0.3em] text-blue-600">VisionGrade</p>
-          <h3 className="mt-3 text-3xl font-bold text-slate-900">A professional AI evaluation stack for faculty-led workflows.</h3>
+          <h3 className="mt-3 text-3xl font-bold text-slate-900">Question papers and evaluation in one faculty workspace.</h3>
           <p className="mt-4 max-w-xl text-sm leading-7 text-slate-600">
-            Build question papers, review OCR output, evaluate handwritten answer sheets, and export polished reports from one enterprise-ready interface.
+            Build question papers, review answer sheets, and export clear reports from one place.
           </p>
         </div>
 

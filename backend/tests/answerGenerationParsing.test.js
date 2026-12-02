@@ -25,3 +25,14 @@ test('empty, malformed, and invalid criterion responses fail', () => {
   expect(() => parse([answer('q-one'), { ...answer('q-two'), modelAnswer: '' }])).toThrow(/model answer/);
   expect(() => parse([answer('q-one'), { ...answer('q-two'), markingCriteria: [{ point: 'Partial', marks: 1 }] }])).toThrow(/criterion marks/);
 });
+
+test('fill-in answers without optional alternatives generate a valid draft', () => {
+  const fill = { _id: 'q-fill', type: 'FillInTheBlanks', marks: 1,
+    questionText: 'The cell membrane is ____.' };
+  const response = { sourceQuestionId: 'q-fill', correctAnswer: 'selectively permeable',
+    modelAnswer: 'The cell membrane is selectively permeable.',
+    markingCriteria: [{ point: 'Correct answer identified', marks: 1 }] };
+  const result = parseAnswerResponse(JSON.stringify({ answers: [response] }), [fill], 0);
+  expect(result[0].acceptedAnswers).toEqual([]);
+  expect(result[0].correctAnswer).toBe('selectively permeable');
+});

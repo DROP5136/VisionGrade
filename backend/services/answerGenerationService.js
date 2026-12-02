@@ -76,9 +76,7 @@ Each question comes with VERBATIM EXCERPTS from those documents. The excerpts ar
 
 - MCQ: correctAnswer is A/B/C/D. modelAnswer states the full correct option and why the strongest distractor fails.
 - FillInTheBlanks: exact missing phrase; modelAnswer completes the sentence with brief justification.
-- ShortAnswer: 2-4 sentences covering every point needed for full marks.
-- MediumAnswer: one structured paragraph (~80-120 words) with clear logical flow.
-- LongAnswer: numbered sub-parts matching the question; include derivations/steps where the question asks for them.
+- ShortAnswer: a concise response covering every point needed for full marks.
 
 For every question return:
 - markingCriteria: array of { point, marks }.
@@ -280,24 +278,27 @@ const callOpenRouter = async (batchQuestions, corpus, examInfo, startIndex) => {
   ];
 
   let lastErr;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await openrouter.chat.completions.create({
-        model: OPENROUTER_MODEL,
-        temperature: 0.25,
-        max_tokens: estimateMaxTokens(batchQuestions),
-        messages,
-      });
-      const { content } = extractChatContent(response);
-      if (!content) throw new Error('OpenRouter returned an empty response');
-      return {
-        answers: parseAnswerResponse(content, batchQuestions, startIndex),
-        provider: `openrouter-${OPENROUTER_MODEL}`,
-      };
-    } catch (err) {
-      lastErr = err;
-      if (!isQuotaError(err) || attempt === 2) throw err;
-      await sleep(parseProviderRetryDelay(err.message, attempt));
+  for (const model of new Set([OPENROUTER_MODEL, 'openrouter/free'])) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const response = await openrouter.chat.completions.create({
+          model,
+          temperature: 0.25,
+          max_tokens: estimateMaxTokens(batchQuestions),
+          messages,
+        });
+        const { content } = extractChatContent(response);
+        if (!content) throw new Error('OpenRouter returned an empty response');
+        return {
+          answers: parseAnswerResponse(content, batchQuestions, startIndex),
+          provider: `openrouter-${model}`,
+        };
+      } catch (err) {
+        lastErr = err;
+        if (isModelAccessError(err)) break;
+        if (!isQuotaError(err) || attempt === 2) throw err;
+        await sleep(parseProviderRetryDelay(err.message, attempt));
+      }
     }
   }
   throw lastErr;

@@ -16,7 +16,7 @@ import { PAGE_BG } from '../../utils/theme';
 import { configApi, describeApiError } from '../../services/api';
 import { validateSelectedFile } from '../../utils/uploadValidation';
 
-const M1_STEPS = ['Exam Details', 'Upload PDFs', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
+const M1_STEPS = ['Exam Details', 'Upload Documents', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
 
 export default function UploadPDF() {
   const navigate = useNavigate();
@@ -53,17 +53,17 @@ export default function UploadPDF() {
     if (!uploadLimits) { setUploadError('Upload limits are loading. Retry shortly.'); return; }
     const files = Array.from(incoming);
     for (const file of files) {
-      const error = await validateSelectedFile(file, ['PDF'], uploadLimits.maxFileMB);
+      const error = await validateSelectedFile(file, uploadLimits.formats || ['PDF', 'PPT', 'PPTX'], uploadLimits.maxFileMB);
       if (error) { setUploadError(error); return; }
     }
     const existing = new Set(stagedFiles.map((file) => file.name));
     const next = [...stagedFiles, ...files.filter((file) => !existing.has(file.name))];
     if (next.length > uploadLimits.maxFiles) {
-      setUploadError(`Select at most ${uploadLimits.maxFiles} PDFs.`);
+      setUploadError(`Select at most ${uploadLimits.maxFiles} documents.`);
       return;
     }
     if (next.reduce((sum, file) => sum + file.size, 0) > uploadLimits.maxUploadMB * 1024 * 1024) {
-      setUploadError(`Combined PDFs must be at most ${uploadLimits.maxUploadMB} MB.`);
+      setUploadError(`Combined documents must be at most ${uploadLimits.maxUploadMB} MB.`);
       return;
     }
     setUploadError(null);
@@ -84,7 +84,7 @@ export default function UploadPDF() {
   const handleContinue = async () => {
     if (!uploadLimits) { setUploadError('Upload limits are unavailable. Reload the page.'); return; }
     if (stagedFiles.length === 0 && !projectId) {
-      setUploadError('Please select at least one PDF to upload.');
+      setUploadError('Please select at least one document to upload.');
       return;
     }
 
@@ -111,7 +111,7 @@ export default function UploadPDF() {
     <StepGuard step={2}>
     <div className={PAGE_BG}>
       <Navbar />
-      <PageContainer subtitle="Module 1 / Step 2" title="Upload PDFs">
+      <PageContainer subtitle="Module 1 / Step 2" title="Upload Documents">
         <div className="flex flex-col gap-6 lg:flex-row">
           <Sidebar />
 
@@ -124,10 +124,10 @@ export default function UploadPDF() {
               <div className="space-y-5">
                 <Card>
                   <div className="mb-4">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-slate-500">PDF Upload</p>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-slate-500">Course Documents</p>
                     <h3 className="mt-1 text-lg font-bold text-slate-900">Upload Syllabus Documents</h3>
                     <p className="mt-1 text-xs text-slate-500">
-                      Upload your syllabus, previous papers, or topic guides. Topics will be extracted automatically using AI.
+                      Upload your syllabus, previous papers, or topic guides to prepare the topic list.
                     </p>
                   </div>
 
@@ -144,7 +144,7 @@ export default function UploadPDF() {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".pdf,application/pdf"
+                      accept=".pdf,.ppt,.pptx,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation"
                       multiple
                       className="hidden"
                       onChange={(e) => handleFiles(e.target.files)}
@@ -155,8 +155,8 @@ export default function UploadPDF() {
                     >
                       <UploadCloud className="mx-auto h-10 w-10 text-blue-600/50" />
                     </motion.div>
-                    <p className="mt-4 text-sm font-semibold text-slate-900">Drop PDF files here to upload</p>
-                    <p className="mt-1.5 text-xs text-slate-500">or click to browse — PDF only, max {uploadLimits?.maxFileMB ?? '…'} MB per file, {uploadLimits?.maxFiles ?? '…'} files total</p>
+                    <p className="mt-4 text-sm font-semibold text-slate-900">Drop PDFs or PowerPoint files here</p>
+                    <p className="mt-1.5 text-xs text-slate-500">or click to browse — PDF, PPT, or PPTX, max {uploadLimits?.maxFileMB ?? '…'} MB per file, {uploadLimits?.maxFiles ?? '…'} files total</p>
                     <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100">
                       <FileText className="h-4 w-4" />
                       Browse Files
@@ -194,7 +194,7 @@ export default function UploadPDF() {
 
                   {/* Format badges */}
                   <div className="mt-4 flex flex-wrap gap-2">
-                    <StatusBadge tone="success" dot>PDF Supported</StatusBadge>
+                    <StatusBadge tone="success" dot>PDF, PPT & PPTX Supported</StatusBadge>
                     <StatusBadge tone="info" dot>Max {uploadLimits?.maxFileMB ?? '…'} MB / file</StatusBadge>
                     <StatusBadge tone="neutral">Multi-file Upload</StatusBadge>
                   </div>
@@ -228,12 +228,12 @@ export default function UploadPDF() {
                         <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
                         <div>
                           <p className="text-sm font-semibold text-slate-900">
-                            {isUploading ? 'Uploading & parsing PDFs…' : 'Detecting topics with AI…'}
+                            {isUploading ? 'Uploading documents…' : 'Preparing your topics…'}
                           </p>
                           <p className="mt-0.5 text-xs text-slate-500">
                             {topicsLoading
-                              ? 'GPT-4o / Gemini is analysing your documents. This can take up to 60s.'
-                              : 'Extracting text from your PDFs…'}
+                              ? 'Your topic list will be ready shortly.'
+                              : 'Please keep this page open while your documents upload.'}
                           </p>
                         </div>
                       </div>
@@ -271,7 +271,7 @@ export default function UploadPDF() {
                           <div className="min-w-0">
                             <p className="truncate text-xs font-semibold text-slate-900">{file.name}</p>
                             <p className="mt-0.5 text-[10px] text-slate-500">
-                              {file.pages} pages · {file.uploadTime}
+                              {file.pages} {file.name.toLowerCase().endsWith('.pdf') ? 'pages' : 'slides'} · {file.uploadTime}
                             </p>
                           </div>
                         </div>

@@ -27,7 +27,7 @@ const detectProjectTopics = async (req, res, next) => {
     if (!docs || docs.length === 0) {
       return res.status(400).json({
         success: false,
-        error: 'No source documents found for this project. Please upload PDFs first.',
+        error: 'No source documents found for this project. Please upload a PDF or presentation first.',
       });
     }
 
@@ -39,7 +39,7 @@ const detectProjectTopics = async (req, res, next) => {
     if (extractedTexts.length === 0) {
       return res.status(400).json({
         success: false,
-        error: 'No text could be extracted from the uploaded PDFs. Please ensure the PDFs contain readable text.',
+        error: 'No readable text was found in the uploaded documents. Please check the files and try again.',
       });
     }
 

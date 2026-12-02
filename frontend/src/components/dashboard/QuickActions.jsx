@@ -7,7 +7,7 @@ const cards = [
     icon: FileText,
     title: 'Generate Question Paper',
     description:
-      'Create a new exam session, upload syllabus PDFs, configure topic weightages, and generate an AI-powered question paper with full faculty control.',
+      'Create a new exam session, upload course documents or slides, set topic weightages, and prepare a question paper for your review.',
     to: '/module1/exam-details',
     gradient: 'from-blue-500/[0.10] to-cyan-400/[0.05]',
     border: 'border-blue-400/15',

@@ -75,7 +75,7 @@ const projectSchema = new mongoose.Schema({
   examInfo: {
     examTitle:       { type: String },
     subject:         { type: String },
-    questionType:    { type: String, enum: ['MCQ', 'ShortAnswer', 'MediumAnswer', 'LongAnswer', 'Mixed'] },
+    questionType:    { type: String, enum: ['MCQ', 'ShortAnswer', 'FillInTheBlanks', 'MediumAnswer', 'LongAnswer', 'Mixed'] },
     difficulty:      { type: String, enum: ['Easy', 'Medium', 'Hard', 'Mixed'] },
     totalMarks:      { type: Number, default: 100 },
     durationMinutes: { type: Number, default: 90 },
@@ -83,8 +83,6 @@ const projectSchema = new mongoose.Schema({
     questionTypes: {
       MCQ:             { count: { type: Number, default: 0 }, marks: { type: Number, default: 1 } },
       ShortAnswer:     { count: { type: Number, default: 0 }, marks: { type: Number, default: 2 } },
-      MediumAnswer:    { count: { type: Number, default: 0 }, marks: { type: Number, default: 3 } },
-      LongAnswer:      { count: { type: Number, default: 0 }, marks: { type: Number, default: 5 } },
       FillInTheBlanks: { count: { type: Number, default: 0 }, marks: { type: Number, default: 1 } },
     },
   },

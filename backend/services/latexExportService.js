@@ -27,8 +27,8 @@ const tex = (text) => {
 const TYPE_LABEL = {
   MCQ:             'Multiple Choice',
   ShortAnswer:     'Short Answer',
-  MediumAnswer:    'Medium Answer',
-  LongAnswer:      'Long Answer',
+  MediumAnswer:    'Short Answer',
+  LongAnswer:      'Short Answer',
   FillInTheBlanks: 'Fill in the Blanks',
 };
 

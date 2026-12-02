@@ -18,6 +18,7 @@ import ProgressBar   from '../components/common/ProgressBar';
 import EmptyState    from '../components/common/EmptyState';
 import { PAGE_BG } from '../utils/theme';
 import { markingCriteriaLines } from '../utils/markingCriteria';
+import { displayType } from '../utils/questionTypes';
 import {
   buildSessionActivity,
   countQuestionsByType,
@@ -56,11 +57,13 @@ export default function SessionDetails() {
   const getSessionById      = useAppStore((s) => s.getSessionById);
   const fetchSessionById    = useAppStore((s) => s.fetchSessionById);
   const loadSessionsFromBackend = useAppStore((s) => s.loadSessionsFromBackend);
+  const selectSession = useAppStore((s) => s.selectSession);
 
   const session  = examSessions.find((s) => s.id === id) || getSessionById(id);
 
   const [modelAnswers, setModelAnswers] = useState(null);
   const [loadingSession, setLoadingSession] = useState(true);
+  const [loadedSessionId, setLoadedSessionId] = useState(null);
   const [exportError, setExportError] = useState(null);
 
   const handleExportQuestionPaper = () => {
@@ -97,30 +100,38 @@ export default function SessionDetails() {
 
   useEffect(() => {
     if (!id) return;
+    let cancelled = false;
+    selectSession(id);
 
     const load = async () => {
       setLoadingSession(true);
+      setModelAnswers(null);
       await loadSessionsFromBackend();
+      if (cancelled) return;
       const cached = getSessionById(id);
       if (cached?.sessionQuestions?.length) {
         setModelAnswers(cached.sessionQuestions);
+        setLoadedSessionId(id);
         setLoadingSession(false);
         return;
       }
       const fetched = await fetchSessionById(id);
+      if (cancelled) return;
       setModelAnswers(fetched?.sessionQuestions || []);
+      setLoadedSessionId(id);
       setLoadingSession(false);
     };
 
     load();
-  }, [id, fetchSessionById, getSessionById, loadSessionsFromBackend]);
+    return () => { cancelled = true; };
+  }, [id, fetchSessionById, getSessionById, loadSessionsFromBackend, selectSession]);
 
   const topicRows = session ? deriveTopicsFromQuestions(modelAnswers || []) : [];
   const typeRows = session ? countQuestionsByType(modelAnswers || []) : [];
   const sessionActivity = session ? buildSessionActivity(session) : [];
   const detailRows = session ? sessionDetailRows(session) : [];
 
-  if (loadingSession) {
+  if (loadingSession || loadedSessionId !== id) {
     return (
       <div className={PAGE_BG}>
         <Navbar />
@@ -175,7 +186,7 @@ export default function SessionDetails() {
               {[
                 { label: 'Total Marks', value: session.totalMarks, icon: Target, color: 'text-blue-600', bg: 'bg-blue-50' },
                 { label: 'Questions', value: session.questionCount, icon: Hash, color: 'text-purple-700', bg: 'bg-purple-50' },
-                { label: 'Model Answers', value: modelAnswers?.length || 0, icon: CheckCircle2, color: 'text-emerald-700', bg: 'bg-emerald-50' },
+                { label: 'Answers Ready', value: modelAnswers?.length || 0, icon: CheckCircle2, color: 'text-emerald-700', bg: 'bg-emerald-50' },
               ].map((stat) => {
                 const Icon = stat.icon;
                 return (
@@ -297,7 +308,7 @@ export default function SessionDetails() {
                       {modelAnswers.map((q) => (
                         <div key={q.id || q.questionNumber} className="rounded-xl border border-slate-100 bg-white/[0.03] p-3">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-slate-900">Q{q.questionNumber} · {q.type}</span>
+                            <span className="text-xs font-bold text-slate-900">Q{q.questionNumber} · {displayType(q.type)}</span>
                             <span className="text-[10px] text-slate-500">{q.marks} marks</span>
                           </div>
                           <p className="mt-2 text-xs text-slate-600">{q.questionText}</p>
@@ -328,7 +339,7 @@ export default function SessionDetails() {
             {/* ── Export Actions ── */}
             <Card variant="accent">
               <h3 className="text-sm font-bold text-slate-900">Export & Actions</h3>
-              <p className="mt-1 text-xs text-slate-500">Download LaTeX-compiled PDFs or proceed to evaluation for this session.</p>
+              <p className="mt-1 text-xs text-slate-500">Download the question paper and answer key, or proceed to evaluation.</p>
               {exportError && (
                 <p className="mt-2 text-xs text-rose-600">{exportError}</p>
               )}

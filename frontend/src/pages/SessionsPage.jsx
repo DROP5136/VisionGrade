@@ -27,6 +27,8 @@ function formatDate(d) {
 
 export default function SessionsPage() {
   const examSessions = useAppStore((s) => s.examSessions);
+  const selectedSessionId = useAppStore((s) => s.selectedSessionId);
+  const selectSession = useAppStore((s) => s.selectSession);
   const loadSessionsFromBackend = useAppStore((s) => s.loadSessionsFromBackend);
   const sessionsLoading = useAppStore((s) => s.sessionsLoading);
   const navigate = useNavigate();
@@ -118,11 +120,12 @@ export default function SessionsPage() {
                           initial={{ opacity: 0 }}
                           animate={{ opacity: 1 }}
                           transition={{ delay: i * 0.04 }}
-                          onClick={() => navigate(`/session/${s.id}`)}
-                          className="cursor-pointer border-t border-slate-100 transition hover:bg-slate-50"
+                          onClick={() => { selectSession(s.id); navigate(`/session/${s.id}`); }}
+                          className={`cursor-pointer border-t border-slate-100 transition hover:bg-slate-50 ${s.id === selectedSessionId ? 'bg-blue-50/60' : ''}`}
                         >
                           <td className="px-5 py-4">
                             <p className="font-bold text-slate-900 truncate max-w-[200px] text-sm">{s.examName}</p>
+                            {s.id === selectedSessionId && <span className="text-[10px] font-semibold text-blue-700">Selected session</span>}
                             {s.subject && (
                               <p className="text-[10px] text-slate-500 mt-0.5">{s.subject}</p>
                             )}

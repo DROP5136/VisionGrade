@@ -1,5 +1,6 @@
 import Card from '../common/Card';
 import StatusBadge from '../common/StatusBadge';
+import { formatPercent } from '../../utils/formatPercent';
 
 export default function StudentCard({ student }) {
   return (
@@ -15,11 +16,11 @@ export default function StudentCard({ student }) {
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
           <p className="text-xs text-slate-500">Score</p>
-          <p className="mt-2 text-3xl font-bold text-slate-900">{student.score}%</p>
+          <p className="mt-2 text-3xl font-bold text-slate-900">{formatPercent(student.score)}</p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
           <p className="text-xs text-slate-500">Status</p>
-          <p className="mt-2 text-lg font-semibold text-blue-600">AI Evaluated</p>
+          <p className="mt-2 text-lg font-semibold text-blue-600">Evaluation Ready</p>
         </div>
       </div>
     </Card>

@@ -5,9 +5,12 @@ jest.mock('axios', () => ({ get: jest.fn() }));
 const { PDFParse } = require('pdf-parse');
 const cloudinary = require('../config/cloudinary');
 const axios = require('axios');
-const { validateBuffer, validateCoursePdf, validateStoredSheet } = require('../utils/fileValidation');
+const { validateBuffer, validateCoursePdf, validateCourseDocument, validateStoredSheet } = require('../utils/fileValidation');
 const { limits, publicLimits } = require('../config/runtime');
 const { uploadAndParsePDF } = require('../services/pdfService');
+const { slideText, pptxSlideXmlText } = require('../services/presentationService');
+const { imagesBySlide } = require('../services/presentationImageService');
+const { zipSync, strToU8 } = require('fflate');
 const { prepareVisionFallback } = require('../services/pdfVisionService');
 const { fetchAnswerSheetMedia } = require('../services/documentService');
 const express = require('express');
@@ -34,6 +37,43 @@ test('file signatures, extension, and MIME must agree', () => {
   expect(validateBuffer(png, 'scan.png', 'image/png')).toBe('image/png');
   expect(() => validateBuffer(png, 'scan.png', 'image/jpeg')).toThrow(/do not agree/);
   expect(publicLimits().answerSheet.maxFileMB * 1024 * 1024).toBe(limits.maxAnswerSheetBytes);
+});
+
+test('course presentations require matching PowerPoint signatures and names', () => {
+  const pptx = Buffer.from([0x50, 0x4b, 0x03, 0x04, 1]);
+  const ppt = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 1]);
+  expect(validateCourseDocument(pptx, 'slides.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'))
+    .toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation');
+  expect(validateCourseDocument(ppt, 'slides.ppt', 'application/vnd.ms-powerpoint'))
+    .toBe('application/vnd.ms-powerpoint');
+  expect(() => validateCourseDocument(pptx, 'slides.pdf', 'application/pdf')).toThrow(/do not agree/);
+  expect(() => validateCourseDocument(Buffer.from('not slides'), 'slides.pptx', 'application/octet-stream'))
+    .toThrow(/do not agree/);
+});
+
+test('slide text is collected from nested presentation shapes', () => {
+  const slide = { children: [
+    { shape: { textBody: { paragraphs: [{ text: 'Cell structure' }] } } },
+    { group: { children: [{ shape: { textBody: { paragraphs: [{ text: 'and function' }] } } }] } },
+  ] };
+  expect(slideText(slide)).toBe('Cell structure and function');
+});
+
+test('PPTX slide XML supplies text when shape parsing misses it', () => {
+  const deck = zipSync({
+    'ppt/slides/slide1.xml': strToU8('<p:sld><a:p><a:t>Cell &amp; structure</a:t><a:t>and function</a:t></a:p></p:sld>'),
+    'ppt/slides/slide2.xml': strToU8('<p:sld><a:t>Second slide</a:t></p:sld>'),
+  });
+  expect(pptxSlideXmlText(deck, 2)).toEqual(['Cell & structure and function', 'Second slide']);
+});
+
+test('image-only PPTX slides expose their embedded pictures for text reading', () => {
+  const deck = zipSync({
+    'ppt/slides/_rels/slide1.xml.rels': strToU8('<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>'),
+    'ppt/media/image1.png': png,
+  });
+  const images = imagesBySlide(deck, 1);
+  expect(images[0]).toEqual([{ mimeType: 'image/png', base64: png.toString('base64') }]);
 });
 
 test('PDF parser is destroyed when text extraction fails, before any upload', async () => {
@@ -102,7 +142,7 @@ test('sheet downloads use the same size limit and reject mismatched content', as
   await expect(fetchAnswerSheetMedia(sheet)).rejects.toThrow(/do not agree/);
 });
 
-test('course upload count is enforced across both accepted field names', async () => {
+test('course upload count is enforced across all accepted field names', async () => {
   const app = express();
   app.post('/upload', async (req, res) => {
     try { await uploadPDFAsync(req, res); res.json({ success: true }); }
@@ -111,7 +151,7 @@ test('course upload count is enforced across both accepted field names', async (
   });
   let upload = request(app).post('/upload');
   for (let i = 0; i < 6; i++) upload = upload.attach('pdf', pdf, { filename: `a${i}.pdf`, contentType: 'application/pdf' });
-  for (let i = 0; i < 5; i++) upload = upload.attach('pdfs', pdf, { filename: `b${i}.pdf`, contentType: 'application/pdf' });
+  for (let i = 0; i < 5; i++) upload = upload.attach('documents', pdf, { filename: `b${i}.pdf`, contentType: 'application/pdf' });
   const result = await upload;
   expect(result.status).toBe(413);
   expect(result.body.error).toBe('LIMIT_FILE_COUNT');

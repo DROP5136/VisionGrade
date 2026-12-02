@@ -6,7 +6,7 @@ import Card from '../components/common/Card';
 import Button from '../components/common/Button';
 
 const features = [
-  { icon: BrainCircuit, title: 'AI Question Generation', description: 'Generate aligned question papers from source PDFs, syllabus weights, and cognitive levels.' },
+  { icon: BrainCircuit, title: 'Question Paper Creation', description: 'Create question papers using your course documents, topic weights, and learning goals.' },
   { icon: ScanFace, title: 'Photo-based scoring', description: 'Score handwritten sheets from the uploaded photo against the Module 1 marking scheme.' },
   { icon: LineChart, title: 'Automated Evaluation', description: 'Score answer sheets with transparent feedback, strengths, and weaknesses per student.' },
   { icon: FileText, title: 'Question Paper Export', description: 'Export polished question sets and answer keys as DOCX or PDF for faculty workflow.' },
@@ -14,13 +14,13 @@ const features = [
   { icon: Sparkles, title: 'Faculty Review Workflow', description: 'Keep human approval in the loop with draft, approve, regenerate, and export states.' },
 ];
 
-const module1Steps = ['Exam Details', 'Upload PDFs', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export Paper'];
+const module1Steps = ['Exam Details', 'Upload Documents', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export Paper'];
 const module2Steps = ['Select Exam', 'Upload Sheets', 'Review', 'Evaluation Results'];
 
 const plans = [
   { name: 'Academic Starter', price: 'Free', features: ['1 course workspace', 'Topic detection', 'Manual review'], highlight: false },
-  { name: 'Institution Pro', price: '$49', features: ['Unlimited sessions', 'OCR review', 'Exports and analytics'], highlight: true },
-  { name: 'Enterprise', price: 'Custom', features: ['SSO', 'API access', 'Dedicated deployment'], highlight: false },
+  { name: 'Institution Pro', price: '$49', features: ['Unlimited sessions', 'Answer sheet review', 'Exports and analytics'], highlight: true },
+  { name: 'Enterprise', price: 'Custom', features: ['Institution access', 'Team management', 'Dedicated support'], highlight: false },
 ];
 
 export default function LandingPage() {
@@ -36,16 +36,16 @@ export default function LandingPage() {
           <motion.div initial={{ opacity: 0, x: -30 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.7 }} className="pt-6">
             <div className="inline-flex items-center gap-3 rounded-full border border-blue-200 bg-blue-50 px-4 py-2 text-sm text-blue-700 shadow-sm">
               <span className="rounded-full bg-blue-400 px-2 py-0.5 text-[11px] font-bold uppercase tracking-[0.35em] text-slate-950">NEW</span>
-              <span>AI Academic Evaluation System</span>
+              <span>Academic Evaluation Workspace</span>
             </div>
             <h1 className="mt-8 max-w-2xl text-5xl font-black leading-[0.94] tracking-tight text-slate-900 sm:text-6xl lg:text-7xl">
-              AI-Powered Academic Evaluation
+              Academic Evaluation Made Easier
               <span className="block text-gradient">Fast.</span>
               <span className="block text-gradient">Accurate.</span>
               <span className="block text-gradient">Automated.</span>
             </h1>
             <p className="mt-6 max-w-xl text-lg leading-8 text-slate-600">
-              Generate question papers and evaluate handwritten answer sheets using AI. VisionGrade gives faculty a premium, enterprise-grade workflow for high-volume academic assessment.
+              Create question papers and evaluate handwritten answer sheets in one place. VisionGrade helps faculty manage each step of academic assessment.
             </p>
             <div className="mt-8 flex flex-wrap gap-4">
               <Button to="/dashboard" size="lg">Get Started</Button>
@@ -54,7 +54,7 @@ export default function LandingPage() {
             <div className="mt-10 grid max-w-2xl gap-4 sm:grid-cols-3">
               {[
                 ['147 sheets evaluated', 'Live throughput for current batch'],
-                ['92% OCR Accuracy', 'Confidence-aware handwritten review'],
+                ['Answer sheet review', 'Check handwritten work before finalizing'],
                 ['3000+ Questions Generated', 'Blueprint-driven faculty workflow'],
               ].map(([title, description]) => (
                 <Card key={title} className="p-4">
@@ -128,7 +128,7 @@ export default function LandingPage() {
                 <p className="text-slate-600">147 sheets evaluated</p>
               </motion.div>
               <motion.div className="absolute -right-3 top-24 rounded-2xl border border-slate-200 bg-white/80 px-4 py-3 text-sm shadow-glow" animate={{ y: [0, 10, 0] }} transition={{ duration: 5.5, repeat: Infinity }}>
-                <p className="text-slate-600">92% OCR Accuracy</p>
+                <p className="text-slate-600">Review answers with ease</p>
               </motion.div>
               <motion.div className="absolute bottom-8 left-14 rounded-2xl border border-slate-200 bg-white/80 px-4 py-3 text-sm shadow-glow" animate={{ y: [0, -10, 0] }} transition={{ duration: 6.5, repeat: Infinity }}>
                 <p className="text-slate-600">3000+ Questions Generated</p>
@@ -236,7 +236,7 @@ export default function LandingPage() {
             <div>
               <p className="text-sm uppercase tracking-[0.3em] text-blue-600">Ready to deploy</p>
               <h2 className="mt-3 text-3xl font-bold text-slate-900">Run the full VISIONGRADE workflow from one dashboard.</h2>
-              <p className="mt-3 max-w-2xl text-sm leading-7 text-slate-500">This frontend is designed to feel production-ready from the first render, with routing, realistic mock data, and responsive layouts for every module.</p>
+              <p className="mt-3 max-w-2xl text-sm leading-7 text-slate-500">Prepare papers, review student work, and download reports from one dashboard.</p>
             </div>
             <Button to="/dashboard" icon={<ArrowRight className="h-4 w-4" />}>Open Dashboard</Button>
           </Card>

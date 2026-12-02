@@ -17,15 +17,8 @@ import { useAppStore } from '../../store/useAppStore';
 import { StepGuard } from '../../hooks/useWorkflow';
 import { PAGE_BG } from '../../utils/theme';
 
-const M1_STEPS = ['Exam Details', 'Upload PDFs', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
+const M1_STEPS = ['Exam Details', 'Upload Documents', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
 const DOT_COLORS = ['bg-blue-400','bg-purple-400','bg-cyan-400','bg-emerald-400','bg-amber-400','bg-rose-400'];
-const PROVIDER_LABELS = {
-  'gpt-4o':                { label: 'GPT-4o',                color: 'text-emerald-400' },
-  'groq-llama-3.1-8b':     { label: 'Groq Llama 3.1',        color: 'text-green-400'  },
-  'gemini-2.5-flash':      { label: 'Gemini 2.5 Flash',      color: 'text-blue-600'   },
-  'gemini-2.0-flash-lite': { label: 'Gemini 2.0 Flash Lite', color: 'text-purple-400' },
-};
-
 export default function TopicReview() {
   const navigate = useNavigate();
 
@@ -34,7 +27,6 @@ export default function TopicReview() {
   const topicsSaved             = useAppStore((s) => s.topicsSaved);
   const topicsError             = useAppStore((s) => s.topicsError);
   const detectedSubject         = useAppStore((s) => s.detectedSubject);
-  const llmProvider             = useAppStore((s) => s.llmProvider);
   const projectId               = useAppStore((s) => s.projectId);
 
   const examInfo                = useAppStore((s) => s.examInfo);
@@ -65,7 +57,6 @@ export default function TopicReview() {
   const deselectedCount = topics.length - selectedCount;
   const allSelected     = selectedCount === topics.length;
   const noneSelected    = selectedCount === 0;
-  const providerInfo    = PROVIDER_LABELS[llmProvider] || { label: llmProvider || 'AI', color: 'text-slate-500' };
 
   // Totals across selected topics
   const totalAllocatedMarks = selectedTopics.reduce((s, t) => s + (t.marks || 0), 0);
@@ -193,7 +184,6 @@ export default function TopicReview() {
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 {detectedSubject && <StatusBadge tone="info" dot>{detectedSubject}</StatusBadge>}
-                {llmProvider && <span className={`text-[10px] font-semibold ${providerInfo.color}`}>via {providerInfo.label}</span>}
                 <span className="text-xs text-slate-500">{selectedCount} of {topics.length} topics selected</span>
               </div>
               <div className="flex items-center gap-2">
@@ -397,9 +387,9 @@ export default function TopicReview() {
 
                 {/* Tip card */}
                 <div className="rounded-2xl border border-blue-400/10 bg-blue-50 p-4">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">💡 AI Question Types</p>
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Question Types</p>
                   <p className="mt-1.5 text-xs leading-5 text-slate-500">
-                    You will define exactly how many MCQs, Short Answers, etc. you need on the next screen. The LLM will automatically decide which topics they pull from to satisfy the marks!
+                    On the next screen, choose how many questions you need of each type. Your selected topics and marks will guide the question paper.
                   </p>
                 </div>
               </div>

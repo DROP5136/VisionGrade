@@ -8,6 +8,10 @@ const SIGNATURES = [
   { mime: 'image/png', extensions: ['.png'], check: (b) => b.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) },
   { mime: 'image/webp', extensions: ['.webp'], check: (b) => b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP' },
 ];
+const PRESENTATIONS = [
+  { mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', extensions: ['.pptx'], check: (b) => b.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) },
+  { mime: 'application/vnd.ms-powerpoint', extensions: ['.ppt'], check: (b) => b.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])) },
+];
 const invalid = (message) => Object.assign(new Error(message), { statusCode: 415 });
 
 const validateBuffer = (buffer, filename, declaredMime, allowed = SIGNATURES) => {
@@ -24,6 +28,20 @@ const validateBuffer = (buffer, filename, declaredMime, allowed = SIGNATURES) =>
 
 const validateCoursePdf = (buffer, filename, declaredMime) =>
   validateBuffer(buffer, filename, declaredMime, SIGNATURES.slice(0, 1));
+
+const validateCourseDocument = (buffer, filename, declaredMime) => {
+  const extension = path.extname(String(filename || '')).toLowerCase();
+  const allowed = [...SIGNATURES.slice(0, 1), ...PRESENTATIONS];
+  const expected = allowed.find((type) => type.extensions.includes(extension));
+  if (!expected) throw invalid('Course documents must be PDF, PPT, or PPTX files.');
+  const normalizedMime = declaredMime?.toLowerCase();
+  const acceptedMime = !normalizedMime || normalizedMime === expected.mime ||
+    (extension !== '.pdf' && normalizedMime === 'application/octet-stream');
+  if (!Buffer.isBuffer(buffer) || !expected.check(buffer) || !acceptedMime) {
+    throw invalid('File name, declared type, and content do not agree.');
+  }
+  return expected.mime;
+};
 
 let activePdfInspections = 0;
 const validateStoredSheet = async (filePath, filename, declaredMime) => {
@@ -60,4 +78,4 @@ const validateStoredSheet = async (filePath, filename, declaredMime) => {
   }
 };
 
-module.exports = { validateBuffer, validateCoursePdf, validateStoredSheet };
+module.exports = { validateBuffer, validateCoursePdf, validateCourseDocument, validateStoredSheet };

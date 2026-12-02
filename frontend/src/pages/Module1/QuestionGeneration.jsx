@@ -16,34 +16,20 @@ import ProgressBar   from '../../components/common/ProgressBar';
 import { useAppStore } from '../../store/useAppStore';
 import { StepGuard } from '../../hooks/useWorkflow';
 import { PAGE_BG } from '../../utils/theme';
-import { configApi, describeApiError } from '../../services/api';
+import { configApi, describeApiError, teacherMessage } from '../../services/api';
 
-const M1_STEPS = ['Exam Details', 'Upload PDFs', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
+const M1_STEPS = ['Exam Details', 'Upload Documents', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
 
 const GENERATION_STAGES = [
-  'Indexing your uploaded documents…',
-  'Matching passages to each topic…',
-  'Allocating questions across topics…',
-  'Writing questions from your source passages…',
-  'Checking each question against your PDFs…',
-  'Finalising question paper…',
+  'Preparing your documents…',
+  'Organizing your topics…',
+  'Drafting your questions…',
+  'Reviewing the question paper…',
+  'Finishing your question paper…',
 ];
 
-const PROVIDER_LABELS = {
-  'gpt-4o':                'GPT-4o',
-  'gemini-2.5-flash':      'Gemini 2.5 Flash',
-  'gemini-2.0-flash-lite': 'Gemini 2.0 Flash Lite',
-};
-
-/** A run generates in batches and can fall back partway, so the provider may be a '+'-joined list. */
-const formatProvider = (provider) =>
-  provider
-    .split('+')
-    .map((name) => PROVIDER_LABELS[name] || name.replace(/^groq-llama-/, 'Groq Llama ').replace(/^groq-/, 'Groq '))
-    .join(' + ');
-
-const QUESTION_TYPES = ['MCQ', 'ShortAnswer', 'MediumAnswer', 'LongAnswer', 'FillInTheBlanks'];
-const TYPE_LABELS     = { MCQ: 'MCQ', ShortAnswer: 'Short Answer', MediumAnswer: 'Medium Answer', LongAnswer: 'Long Answer', FillInTheBlanks: 'Fill in Blanks' };
+const QUESTION_TYPES = ['MCQ', 'ShortAnswer', 'FillInTheBlanks'];
+const TYPE_LABELS = { MCQ: 'MCQ', ShortAnswer: 'Short Answer', FillInTheBlanks: 'Fill in the Blanks' };
 
 export default function QuestionGeneration() {
   const navigate = useNavigate();
@@ -54,7 +40,6 @@ export default function QuestionGeneration() {
   const questionsLoading            = useAppStore((s) => s.questionsLoading);
   const questionsError              = useAppStore((s) => s.questionsError);
   const generatedQuestions          = useAppStore((s) => s.generatedQuestions);
-  const generationProvider          = useAppStore((s) => s.generationProvider);
   const groundedCount               = useAppStore((s) => s.groundedCount);
   const generationWarnings          = useAppStore((s) => s.generationWarnings);
   const setExamInfo                 = useAppStore((s) => s.setExamInfo);
@@ -271,7 +256,7 @@ export default function QuestionGeneration() {
                   ) : done ? (
                     <span className="flex items-center justify-center gap-2"><Sparkles className="h-4 w-4" /> Regenerate Questions</span>
                   ) : (
-                    <span className="flex items-center justify-center gap-2"><Sparkles className="h-4 w-4" /> Generate Questions with AI</span>
+                    <span className="flex items-center justify-center gap-2"><Sparkles className="h-4 w-4" /> Generate Questions</span>
                   )}
                 </motion.button>
 
@@ -300,15 +285,12 @@ export default function QuestionGeneration() {
                 >
                   <div className="flex items-center gap-2 text-blue-600">
                     <Sparkles className="h-4 w-4" />
-                    <p className="text-sm font-semibold">VisionGrade AI</p>
-                    <span className="ml-auto rounded-full bg-blue-100 px-2.5 py-0.5 text-[10px] font-bold text-blue-600">
-                      {generationProvider ? formatProvider(generationProvider) : 'Groq → Gemini fallback'}
-                    </span>
+                    <p className="text-sm font-semibold">Question Paper</p>
                   </div>
                   <p className="mt-3 text-xs leading-6 text-slate-600">
                     {done
                       ? `${generatedQuestions.length} questions generated successfully across ${selectedTopics.length} topic(s).`
-                      : `Each of the ${totalQuestionCount} questions is written from passages retrieved out of your uploaded PDFs, so the wording stays specific to your material rather than generic to the topic.`}
+                      : `Your ${totalQuestionCount} questions will follow the topics, marks, and documents you selected.`}
                   </p>
 
                   {done && generatedQuestions.length > 0 && (
@@ -323,7 +305,7 @@ export default function QuestionGeneration() {
                       <p className={`text-[11px] leading-5 ${
                         groundedCount === generatedQuestions.length ? 'text-emerald-800' : 'text-amber-800'
                       }`}>
-                        {groundedCount} of {generatedQuestions.length} questions were traced back to an exact passage in your PDFs.
+                        {groundedCount} of {generatedQuestions.length} questions match your uploaded material.
                         {groundedCount < generatedQuestions.length &&
                           ' Open Review Questions to see which ones could not be verified, and regenerate or edit them.'}
                       </p>
@@ -339,7 +321,7 @@ export default function QuestionGeneration() {
                     </div>
                     <ul className="mt-2 space-y-1">
                       {generationWarnings.map((warning, i) => (
-                        <li key={i} className="text-[11px] leading-5 text-amber-800">• {warning}</li>
+                        <li key={i} className="text-[11px] leading-5 text-amber-800">• {teacherMessage(warning, 'Review generated questions before approving them.')}</li>
                       ))}
                     </ul>
                   </div>
@@ -359,7 +341,7 @@ export default function QuestionGeneration() {
                           ? <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
                           : <CheckCircle2 className="h-4 w-4 text-emerald-700" />}
                         <p className="text-xs font-semibold text-blue-600">
-                          {questionsLoading ? 'AI Processing…' : 'Generation Complete!'}
+                          {questionsLoading ? 'Preparing your questions…' : 'Questions ready'}
                         </p>
                       </div>
                       <ProgressBar value={progress} tone={done ? 'emerald' : 'blue'} />

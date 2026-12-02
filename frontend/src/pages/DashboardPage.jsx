@@ -16,8 +16,10 @@ import Card              from '../components/common/Card';
 import StatusBadge       from '../components/common/StatusBadge';
 import Button            from '../components/common/Button';
 import EmptyState        from '../components/common/EmptyState';
+import SessionSelector   from '../components/common/SessionSelector';
 import { PAGE_BG } from '../utils/theme';
 import { buildDashboardStats, buildActivityTimeline } from '../utils/sessionHelpers';
+import { formatPercent } from '../utils/formatPercent';
 
 const STAT_ICONS = [BookOpen, FileText, FileCheck2, AlertTriangle];
 
@@ -34,6 +36,8 @@ function formatDate(d) {
 
 export default function DashboardPage() {
   const examSessions  = useAppStore((s) => s.examSessions);
+  const selectedSessionId = useAppStore((s) => s.selectedSessionId);
+  const selectSession = useAppStore((s) => s.selectSession);
   const sessionsLoading = useAppStore((s) => s.sessionsLoading);
   const loadSessionsFromBackend = useAppStore((s) => s.loadSessionsFromBackend);
   const navigate      = useNavigate();
@@ -42,8 +46,12 @@ export default function DashboardPage() {
     loadSessionsFromBackend();
   }, [loadSessionsFromBackend]);
 
-  const stats = buildDashboardStats(examSessions);
-  const timeline = buildActivityTimeline(examSessions);
+  const selectedSession = examSessions.find((session) => session.id === selectedSessionId);
+  const selectedSessions = selectedSession ? [selectedSession] : [];
+  const stats = buildDashboardStats(selectedSessions);
+  stats[0] = { label: 'Paper Marks', value: String(selectedSession?.totalMarks ?? 0),
+    delta: selectedSession?.examName || 'Choose a session' };
+  const timeline = buildActivityTimeline(selectedSessions);
 
   const [search, setSearch] = useState('');
 
@@ -52,14 +60,14 @@ export default function DashboardPage() {
     s.subject.toLowerCase().includes(search.toLowerCase()),
   );
 
-  const evaluated = examSessions.filter((s) => s.studentsEvaluated > 0);
+  const evaluated = selectedSessions.filter((s) => s.studentsEvaluated > 0);
   const hasSessions = examSessions.length > 0;
 
   return (
     <div className={PAGE_BG}>
       <Navbar />
       <PageContainer
-        subtitle="AI-POWERED ACADEMIC EVALUATION"
+        subtitle="ACADEMIC ASSESSMENT WORKSPACE"
         title="Exam Sessions Dashboard"
         actions={
           <Button to="/module1/exam-details" icon={<Plus className="h-4 w-4" />}>
@@ -71,6 +79,7 @@ export default function DashboardPage() {
           <Sidebar />
 
           <div className="flex-1 min-w-0 space-y-6">
+            <SessionSelector />
             {/* ── Stat Cards ── */}
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               {stats.map((item, i) => (
@@ -101,7 +110,7 @@ export default function DashboardPage() {
                 <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-slate-500">Exam Paper Library</p>
-                    <h3 className="mt-0.5 text-sm font-bold text-slate-900">Question Papers Generated</h3>
+                    <h3 className="mt-0.5 text-sm font-bold text-slate-900">All Question Papers</h3>
                   </div>
                   <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-500">
                     {filtered.length} papers
@@ -138,12 +147,13 @@ export default function DashboardPage() {
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             transition={{ delay: i * 0.04 }}
-                            onClick={() => navigate(`/session/${s.id}`)}
-                            className="cursor-pointer border-t border-slate-100 transition hover:bg-slate-50"
+                            onClick={() => { selectSession(s.id); navigate(`/session/${s.id}`); }}
+                            className={`cursor-pointer border-t border-slate-100 transition hover:bg-slate-50 ${s.id === selectedSessionId ? 'bg-blue-50/60' : ''}`}
                           >
                             <td className="px-5 py-3.5">
                               <div>
                                 <p className="font-semibold text-slate-900 truncate max-w-[160px]">{s.examName}</p>
+                                {s.id === selectedSessionId && <span className="text-[10px] font-semibold text-blue-700">Selected session</span>}
                                 {s.subject && (
                                   <p className="text-[10px] text-slate-500 mt-0.5">{s.subject}</p>
                                 )}
@@ -214,7 +224,7 @@ export default function DashboardPage() {
                               initial={{ opacity: 0 }}
                               animate={{ opacity: 1 }}
                               transition={{ delay: i * 0.04 }}
-                              onClick={() => navigate(`/session/${s.id}`)}
+                              onClick={() => { selectSession(s.id); navigate(`/session/${s.id}`); }}
                               className="cursor-pointer border-t border-slate-100 transition hover:bg-slate-50"
                             >
                               <td className="px-5 py-3.5">
@@ -232,7 +242,7 @@ export default function DashboardPage() {
                                   <span className="text-slate-600">—</span>
                                 )}
                               </td>
-                              <td className={`px-4 py-3.5 font-bold ${scoreColor}`}>{s.avgScore}%</td>
+                              <td className={`px-4 py-3.5 font-bold ${scoreColor}`}>{formatPercent(s.avgScore)}</td>
                               <td className="px-4 py-3.5 text-slate-500">{formatDate(s.evaluationDate)}</td>
                             </motion.tr>
                           );

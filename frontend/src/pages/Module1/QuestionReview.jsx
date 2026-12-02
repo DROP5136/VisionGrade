@@ -19,7 +19,7 @@ import { StepGuard } from '../../hooks/useWorkflow';
 import { TYPE_STYLE, displayType, countByType } from '../../utils/questionTypes';
 import { PAGE_BG } from '../../utils/theme';
 
-const M1_STEPS = ['Exam Details', 'Upload PDFs', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
+const M1_STEPS = ['Exam Details', 'Upload Documents', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
 
 const DIFF_STYLE = {
   Easy:   'bg-emerald-100 text-emerald-800 border border-emerald-200',
@@ -39,12 +39,13 @@ function SourceEvidence({ question }) {
     return (
       <p className="mt-3 flex items-center gap-1.5 text-[10px] text-amber-700">
         <AlertTriangle className="h-3 w-3 shrink-0" />
-        No source passage recorded — this question may not come from your PDFs.
+        No source passage recorded — this question may not come from your uploaded material.
       </p>
     );
   }
 
-  const location = [question.sourceFile, question.sourcePage ? `page ${question.sourcePage}` : null]
+  const sourcePosition = /\.pptx?$/i.test(question.sourceFile || '') ? 'slide' : 'page';
+  const location = [question.sourceFile, question.sourcePage ? `${sourcePosition} ${question.sourcePage}` : null]
     .filter(Boolean)
     .join(' · ');
 
@@ -60,7 +61,7 @@ function SourceEvidence({ question }) {
         }`}
       >
         {question.grounded ? <FileText className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
-        {question.grounded ? 'From your PDF' : 'Not verified in your PDF'}
+        {question.grounded ? 'From your material' : 'Not verified in your material'}
         {location && <span className="font-normal opacity-80">· {location}</span>}
       </button>
 
@@ -78,7 +79,7 @@ function SourceEvidence({ question }) {
                 <p className="text-[11px] italic leading-5 text-slate-600">{question.sourceEvidence}</p>
                 {!question.grounded && (
                   <p className="mt-1.5 text-[10px] text-amber-700">
-                    This wording could not be found in your uploaded text, so the question may be generic.
+                    This wording could not be found in your uploaded material, so the question may be generic.
                     Regenerate it or edit it before approving.
                   </p>
                 )}
@@ -173,7 +174,7 @@ export default function QuestionReview() {
   const isValid     = totalMarks === targetMarks;
   const approved    = questions.filter((q) => q.approved).length;
   const pending     = questions.filter((q) => !q.approved).length;
-  const { mcq: mcqCount, short: shortCount, long: longCount } = countByType(questions);
+  const { mcq: mcqCount, short: shortCount, fill: fillCount } = countByType(questions);
 
   return (
     <StepGuard step={5}>
@@ -196,7 +197,7 @@ export default function QuestionReview() {
               {finalizedSessionId && (
                 <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-400/25 bg-emerald-500/[0.07] px-4 py-3">
                   <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                  <p className="text-xs text-emerald-700">Session saved with model answers. View it under Sessions.</p>
+                  <p className="text-xs text-emerald-700">Session saved with its answer key. View it under Sessions.</p>
                 </div>
               )}
               {questionsActionError && (
@@ -382,7 +383,7 @@ export default function QuestionReview() {
                       {[
                         { label: 'MCQ',          count: mcqCount,   pct: Math.round((mcqCount / (questions.length || 1)) * 100),   color: 'text-purple-700' },
                         { label: 'Short Answer', count: shortCount, pct: Math.round((shortCount / (questions.length || 1)) * 100), color: 'text-blue-600' },
-                        { label: 'Long Answer',  count: longCount,  pct: Math.round((longCount / (questions.length || 1)) * 100),  color: 'text-orange-300' },
+                        { label: 'Fill in the Blanks', count: fillCount, pct: Math.round((fillCount / (questions.length || 1)) * 100), color: 'text-amber-700' },
                       ].map((row) => (
                         <div key={row.label} className="flex items-center justify-between gap-3">
                           <span className="text-xs text-slate-500">{row.label}</span>
@@ -396,7 +397,7 @@ export default function QuestionReview() {
                   </div>
 
                   <p className="mt-4 text-[10px] leading-5 text-slate-500">
-                    Approve questions, then review and approve their model answers before finalizing.
+                    Approve questions, then review and approve the answer key before finalizing.
                   </p>
                   {approved > 0 && (
                     <Button

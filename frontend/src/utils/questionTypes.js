@@ -1,22 +1,24 @@
-/** Map backend question type enums to short display labels. */
+/** Map question type values to labels shown to teachers. */
 export const TYPE_DISPLAY = {
   MCQ:             'MCQ',
-  ShortAnswer:     'Short',
-  MediumAnswer:    'Medium',
-  LongAnswer:      'Long',
-  FillInTheBlanks: 'Fill-in',
-  Short:           'Short',
-  Long:            'Long',
+  ShortAnswer:     'Short Answer',
+  ShortAns:        'Short Answer',
+  MediumAnswer:    'Short Answer',
+  LongAnswer:      'Short Answer',
+  FillInTheBlanks: 'Fill in the Blanks',
+  Short:           'Short Answer',
+  Long:            'Short Answer',
 };
 
 export const TYPE_STYLE = {
   MCQ:             'bg-purple-500/20 text-purple-300',
   ShortAnswer:     'bg-blue-500/20 text-blue-300',
-  MediumAnswer:    'bg-cyan-500/20 text-cyan-300',
-  LongAnswer:      'bg-orange-500/20 text-orange-300',
+  ShortAns:        'bg-blue-500/20 text-blue-300',
+  MediumAnswer:    'bg-blue-500/20 text-blue-300',
+  LongAnswer:      'bg-blue-500/20 text-blue-300',
   FillInTheBlanks: 'bg-slate-500/20 text-slate-300',
   Short:           'bg-blue-500/20 text-blue-300',
-  Long:            'bg-orange-500/20 text-orange-300',
+  Long:            'bg-blue-500/20 text-blue-300',
 };
 
 export function displayType(type) {
@@ -25,11 +27,7 @@ export function displayType(type) {
 
 export function countByType(questions) {
   const mcq = questions.filter((q) => q.type === 'MCQ').length;
-  const short = questions.filter((q) =>
-    ['Short', 'ShortAnswer', 'MediumAnswer', 'FillInTheBlanks'].includes(q.type)
-  ).length;
-  const long = questions.filter((q) =>
-    ['Long', 'LongAnswer'].includes(q.type)
-  ).length;
-  return { mcq, short, long };
+  const fill = questions.filter((q) => q.type === 'FillInTheBlanks').length;
+  const short = questions.length - mcq - fill;
+  return { mcq, short, fill };
 }

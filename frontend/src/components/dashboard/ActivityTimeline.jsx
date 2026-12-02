@@ -12,7 +12,7 @@ const typeIcon = {
 
 export default function ActivityTimeline({ items = [] }) {
   return (
-    <Card className="h-full">
+    <Card>
       <div className="mb-5 flex items-center justify-between">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-[0.3em] text-slate-500">Recent Activity</p>

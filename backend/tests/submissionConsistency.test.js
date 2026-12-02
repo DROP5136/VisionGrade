@@ -1,4 +1,4 @@
-jest.mock('../models/answer-sheet', () => ({ findOne: jest.fn(), findById: jest.fn(), findOneAndUpdate: jest.fn(), find: jest.fn(), updateOne: jest.fn() }));
+jest.mock('../models/answer-sheet', () => ({ create: jest.fn(), findOne: jest.fn(), findById: jest.fn(), findOneAndUpdate: jest.fn(), find: jest.fn(), updateOne: jest.fn() }));
 jest.mock('../models/evaluation-report', () => ({ exists: jest.fn(), findOne: jest.fn(), findById: jest.fn(), find: jest.fn(), findOneAndUpdate: jest.fn() }));
 jest.mock('../models/evaluation-history', () => ({ create: jest.fn() }));
 jest.mock('../models/ExamSession', () => ({ findById: jest.fn(), findOne: jest.fn(), create: jest.fn() }));
@@ -8,9 +8,10 @@ jest.mock('../config/multer', () => ({ uploadPDFAsync: jest.fn() }));
 jest.mock('../services/pdfService', () => ({ uploadAndParsePDF: jest.fn() }));
 jest.mock('../config/cloudinary', () => ({ uploader: { destroy: jest.fn() } }));
 jest.mock('../services/documentService', () => ({ uploadAnswerSheetFile: jest.fn(), deleteAnswerSheetFile: jest.fn(), fetchAnswerSheetMedia: jest.fn() }));
-jest.mock('../utils/fileValidation', () => ({ validateStoredSheet: jest.fn().mockResolvedValue('image/png'), validateCoursePdf: jest.fn() }));
+jest.mock('../utils/fileValidation', () => ({ validateStoredSheet: jest.fn().mockResolvedValue('image/png'), validateCoursePdf: jest.fn(), validateCourseDocument: jest.fn() }));
 jest.mock('../services/evaluationService', () => ({ evaluateAnswerSheet: jest.fn() }));
 jest.mock('../services/answerGenerationService', () => ({ generateModelAnswers: jest.fn() }));
+jest.mock('../services/studentIdentityService', () => ({ detectStudentIdentity: jest.fn() }));
 
 const AnswerSheet = require('../models/answer-sheet');
 const EvaluationReport = require('../models/evaluation-report');
@@ -24,7 +25,9 @@ const cloudinary = require('../config/cloudinary');
 const media = require('../services/documentService');
 const grading = require('../services/evaluationService');
 const answers = require('../services/answerGenerationService');
-const { extractAnswerSheet } = require('../controllers/ocrController');
+const { extractAnswerSheet, detectAnswerSheetIdentity } = require('../controllers/ocrController');
+const { detectStudentIdentity } = require('../services/studentIdentityService');
+const fs = require('fs');
 const { evaluateAllSheets, evaluateOneSheet, listReports, overrideMarks } = require('../controllers/evaluationController');
 const { finalizeSession } = require('../controllers/sessionController');
 const { uploadPDFs } = require('../controllers/questionController');
@@ -55,13 +58,27 @@ beforeEach(() => {
   media.deleteAnswerSheetFile.mockResolvedValue({});
 });
 
+test('identity check returns suggested details without storing a sheet', async () => {
+  const readFile = jest.spyOn(fs.promises, 'readFile').mockResolvedValue(Buffer.from('image'));
+  const unlink = jest.spyOn(fs, 'unlinkSync').mockImplementation(() => {});
+  detectStudentIdentity.mockResolvedValue({ studentName: 'Aarav Sharma', rollNumber: 'CS-014' });
+  const res = makeResponse();
+  await detectAnswerSheetIdentity({ file: { path: 'temporary-sheet', originalname: 'sheet.png', mimetype: 'image/png', size: 5 } }, res);
+  expect(res.json).toHaveBeenCalledWith({ success: true,
+    data: { studentName: 'Aarav Sharma', rollNumber: 'CS-014' } });
+  expect(AnswerSheet.create).not.toHaveBeenCalled();
+  expect(unlink).toHaveBeenCalledWith('temporary-sheet');
+  readFile.mockRestore();
+  unlink.mockRestore();
+});
+
 test('failed sheet persistence returns an error and cleans the newly uploaded asset', async () => {
   AnswerSheet.findOne.mockResolvedValue(null);
   AnswerSheet.create = jest.fn().mockRejectedValue(new Error('database unavailable'));
   const res = makeResponse();
   const next = jest.fn();
   await extractAnswerSheet({ file: { path: '', originalname: 'sheet.png', mimetype: 'image/png', size: 5 },
-    body: { rollNumber: 'R1', sessionId }, teacher: { _id: teacherId } }, res, next);
+    body: { rollNumber: 'R1', studentName: 'Student One', sessionId }, teacher: { _id: teacherId } }, res, next);
   expect(res.json).not.toHaveBeenCalled();
   expect(media.deleteAnswerSheetFile).toHaveBeenCalledWith(expect.objectContaining({ publicId: 'asset' }));
   expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'database unavailable' }));
@@ -71,7 +88,7 @@ test('completed sheet replacement is rejected before uploading a new asset', asy
   AnswerSheet.findOne.mockResolvedValue({ _id: sheetId, status: 'evaluated' });
   const res = makeResponse();
   await extractAnswerSheet({ file: { path: '', originalname: 'sheet.png' },
-    body: { rollNumber: 'R1', sessionId }, teacher: { _id: teacherId } }, res, jest.fn());
+    body: { rollNumber: 'R1', studentName: 'Student One', sessionId }, teacher: { _id: teacherId } }, res, jest.fn());
   expect(res.status).toHaveBeenCalledWith(409);
   expect(media.uploadAnswerSheetFile).not.toHaveBeenCalled();
 });
@@ -81,14 +98,15 @@ test('a successful upload returns its persisted sheet ID', async () => {
   AnswerSheet.create = jest.fn().mockResolvedValue({ _id: sheetId, rollNumber: 'R1', studentName: '', sessionId, fileUrl: 'cloud-url' });
   const res = makeResponse();
   await extractAnswerSheet({ file: { path: '', originalname: 'sheet.png', mimetype: 'image/png', size: 5 },
-    body: { rollNumber: 'R1', sessionId }, teacher: { _id: teacherId } }, res, jest.fn());
+    body: { rollNumber: 'R1', studentName: 'Student One', sessionId }, teacher: { _id: teacherId } }, res, jest.fn());
   expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true,
     data: expect.objectContaining({ answerSheetId: sheetId }) }));
   expect(media.deleteAnswerSheetFile).not.toHaveBeenCalled();
 });
 
 test('malformed sheet identity returns 400 before storage or database work', async () => {
-  for (const body of [{ rollNumber: 123, sessionId }, { rollNumber: 'R1', studentName: {}, sessionId }]) {
+  for (const body of [{ rollNumber: 123, sessionId }, { rollNumber: 'R1', studentName: {}, sessionId },
+    { rollNumber: 'R1', studentName: '', sessionId }]) {
     const res = makeResponse();
     await extractAnswerSheet({ file: { path: '', originalname: 'sheet.png' }, body,
       teacher: { _id: teacherId } }, res, jest.fn());
@@ -103,7 +121,7 @@ test('a competing replacement leaves the existing sheet intact and removes the l
   AnswerSheet.findOneAndUpdate.mockResolvedValue(null);
   const res = makeResponse();
   await extractAnswerSheet({ file: { path: '', originalname: 'sheet.png', mimetype: 'image/png', size: 5 },
-    body: { rollNumber: 'R1', sessionId }, teacher: { _id: teacherId } }, res, jest.fn());
+    body: { rollNumber: 'R1', studentName: 'Student One', sessionId }, teacher: { _id: teacherId } }, res, jest.fn());
   expect(res.status).toHaveBeenCalledWith(409);
   expect(media.deleteAnswerSheetFile).toHaveBeenCalledWith(expect.objectContaining({ publicId: 'asset' }));
 });

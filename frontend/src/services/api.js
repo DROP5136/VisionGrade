@@ -2,15 +2,36 @@ import axios from 'axios';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5001/api';
 
-export const describeApiError = (error, fallback = 'Request failed.') =>
-  error?.response?.data?.error || error?.response?.data?.message ||
-  (!error?.response
-    ? (error?.code === 'ECONNABORTED' ? 'The request timed out. Please retry.' : `Cannot reach the API at ${API_BASE}. Check that the backend is running.`)
-    : `${fallback} (HTTP ${error.response.status})`);
+const internalDetails = /\b(?:GPT|Claude|Gemini|Groq|LaTeX|LLM|OCR|OpenAI|OpenRouter|Cloudinary|API|backend|frontend|provider|prompt|token|model|AI|database|HTTP)\b/i;
+
+export const teacherMessage = (message, fallback = 'Please review this step and try again.') =>
+  typeof message === 'string' && !internalDetails.test(message) ? message : fallback;
+
+export const describeApiError = (error, fallback = 'This step could not be completed. Please try again.') => {
+  const message = error?.response?.data?.error || error?.response?.data?.message;
+  if (typeof message === 'string') return teacherMessage(message, fallback);
+  if (error?.code === 'ECONNABORTED') return 'This is taking longer than expected. Please try again.';
+  return error?.response ? fallback : 'Cannot connect to VisionGrade. Please try again shortly.';
+};
 
 export const api = axios.create({
   baseURL: API_BASE,
   timeout: 120000, // 2 min — topic detection can take ~60s with Gemini retry
+});
+
+api.interceptors.response.use(undefined, (error) => {
+  error.message = error.code === 'ECONNABORTED'
+    ? 'This is taking longer than expected. Please try again.'
+    : 'This step could not be completed. Please try again.';
+  if (error?.response?.data) {
+    for (const key of ['error', 'message', 'detail']) {
+      const value = error.response.data[key];
+      if (typeof value === 'string' && internalDetails.test(value)) {
+        error.response.data[key] = 'This step could not be completed. Please try again.';
+      }
+    }
+  }
+  return Promise.reject(error);
 });
 
 export const configApi = {
@@ -153,14 +174,15 @@ export const downloadBlobResponse = (response, fallbackName = 'export.pdf') => {
 // ── Upload API ────────────────────────────────────────────────────────────────
 export const uploadApi = {
   /**
-   * POST /api/questions/upload-pdfs
-   * Uploads PDFs and returns a projectId + extracted text preview per doc.
-   * @param {FormData} formData  — must include fields: pdfs[], title, subject
+   * POST /api/questions/upload-documents
+   * Uploads PDFs or presentations and returns a projectId + extracted text preview per doc.
+   * @param {FormData} formData  — must include fields: documents[], title, subject
    * @param {function} onProgress  — (percent: number) => void
    */
   uploadPDFs: (formData, onProgress) =>
-    api.post('/questions/upload-pdfs', formData, {
+    api.post('/questions/upload-documents', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 5 * 60 * 1000,
       onUploadProgress: (e) => {
         if (onProgress && e.total) {
           onProgress(Math.round((e.loaded * 100) / e.total));
@@ -192,12 +214,15 @@ export const authApi = {
 
 // ── Answer Sheet API (Module 2) ───────────────────────────────────────────────
 export const ocrApi = {
+  detectIdentity: (formData) => api.post('/ocr/detect-identity', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 2 * 60 * 1000,
+  }).then((r) => r.data),
   /**
    * POST /api/ocr/extract
    * Upload a PDF or image answer sheet. The file is stored; scoring reads the photo.
    *
-   * Required FormData fields : pdf (File), rollNumber (string)
-   * Optional FormData fields : studentName (string), sessionId (string)
+     * Required FormData fields : pdf (File), rollNumber (string), studentName (string), sessionId (string)
    */
   extract: (formData, onUploadProgress) =>
     api.post('/ocr/extract', formData, {

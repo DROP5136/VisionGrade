@@ -1,8 +1,9 @@
 const { uploadPDFAsync } = require('../config/multer');
 const { uploadAndParsePDF } = require('../services/pdfService');
+const { uploadAndParsePresentation } = require('../services/presentationService');
 const fs = require('fs/promises');
 const { limits } = require('../config/runtime');
-const { validateCoursePdf } = require('../utils/fileValidation');
+const { validateCourseDocument } = require('../utils/fileValidation');
 const Project = require('../models/Project');
 const ExamSession = require('../models/ExamSession');
 const SourceDocument = require('../models/sourceDocument');
@@ -10,7 +11,7 @@ const cloudinary = require('../config/cloudinary');
 const { generateQuestions } = require('../services/questionGenerationService');
 const { buildQuestionPlan } = require('../utils/questionPlan');
 
-const VALID_TYPES = ['MCQ', 'ShortAnswer', 'MediumAnswer', 'LongAnswer', 'FillInTheBlanks'];
+const VALID_TYPES = ['MCQ', 'ShortAnswer', 'FillInTheBlanks'];
 const VALID_DIFFICULTY = ['Easy', 'Medium', 'Hard'];
 const VALID_TOPIC_DIFFICULTY = ['Easy', 'Medium', 'Hard', 'Mixed'];
 
@@ -111,7 +112,7 @@ const applyQuestionPatch = (question, body) => {
   if (body.topicName !== undefined) question.topicName = String(body.topicName).trim();
   if (body.type !== undefined) {
     if (!VALID_TYPES.includes(body.type)) {
-      throw Object.assign(new Error(`Invalid type. Use: ${VALID_TYPES.join(', ')}`), { statusCode: 400 });
+      throw Object.assign(new Error('Invalid type. Choose MCQ, Short Answer, or Fill in the Blanks.'), { statusCode: 400 });
     }
     question.type = body.type;
   }
@@ -154,16 +155,16 @@ const uploadPDFs = async (req, res, next) => {
   try {
     await uploadPDFAsync(req, res);
 
-    const files = [...(req.files?.pdf || []), ...(req.files?.pdfs || [])];
+    const files = [...(req.files?.pdf || []), ...(req.files?.pdfs || []), ...(req.files?.documents || [])];
     if (!files || files.length === 0) {
-      return res.status(400).json({ success: false, error: 'No PDF files provided' });
+      return res.status(400).json({ success: false, error: 'No course documents provided' });
     }
     if (files.length > limits.maxCoursePdfFiles) {
-      return res.status(413).json({ success: false, error: `Upload at most ${limits.maxCoursePdfFiles} course PDFs at once.` });
+      return res.status(413).json({ success: false, error: `Upload at most ${limits.maxCoursePdfFiles} course documents at once.` });
     }
     const totalBytes = files.reduce((sum, file) => sum + Number(file.size ?? file.buffer?.length ?? 0), 0);
     if (totalBytes > limits.maxCourseUploadBytes) {
-      return res.status(413).json({ success: false, error: 'Course PDFs exceed the total upload size limit.' });
+      return res.status(413).json({ success: false, error: 'Course documents exceed the total upload size limit.' });
     }
     const checked = [];
     for (const file of files) {
@@ -171,7 +172,7 @@ const uploadPDFs = async (req, res, next) => {
       if (buffer.length > limits.maxCoursePdfBytes) {
         return res.status(413).json({ success: false, error: `${file.originalname} exceeds the per-file size limit.` });
       }
-      validateCoursePdf(buffer, file.originalname, file.mimetype);
+      validateCourseDocument(buffer, file.originalname, file.mimetype);
       checked.push({ file, buffer });
     }
 
@@ -184,14 +185,17 @@ const uploadPDFs = async (req, res, next) => {
 
     const results = [];
     for (const { file, buffer } of checked) {
-      const { url, publicId, resourceType, extractedText, pages, pageCount } =
-        await uploadAndParsePDF(buffer, file.originalname);
+      const isPdf = file.originalname.toLowerCase().endsWith('.pdf');
+      const { url, publicId, resourceType, extractedText, pages, pageCount, mimeType } = isPdf
+        ? await uploadAndParsePDF(buffer, file.originalname)
+        : await uploadAndParsePresentation(buffer, file.originalname, file.mimetype);
       uploadedAssets.push({ publicId, resourceType });
 
       const doc = await SourceDocument.create({
         teacherId:     req.teacher._id,
         projectId:     project._id,
         filename:      file.originalname,
+        fileType:      mimeType || 'application/pdf',
         pdfUrl:        url,
         publicId,
         extractedText,
@@ -209,6 +213,7 @@ const uploadPDFs = async (req, res, next) => {
         docId:                doc._id,
         filename:             file.originalname,
         pageCount,
+        fileType:             mimeType || 'application/pdf',
         pdfUrl:               url,
         extractedTextPreview: preview,
       });
@@ -233,12 +238,12 @@ const uploadPDFs = async (req, res, next) => {
       }
       for (const { publicId, resourceType } of uploadedAssets) {
         try { await cloudinary.uploader.destroy(publicId, { resource_type: resourceType }); }
-        catch (cleanupErr) { console.error('[questionController] Uploaded PDF requires cleanup:', publicId, cleanupErr.message); }
+        catch (cleanupErr) { console.error('[questionController] Uploaded document requires cleanup:', publicId, cleanupErr.message); }
       }
     }
     next(err);
   } finally {
-    const files = [...(req.files?.pdf || []), ...(req.files?.pdfs || [])];
+    const files = [...(req.files?.pdf || []), ...(req.files?.pdfs || []), ...(req.files?.documents || [])];
     await Promise.allSettled(files.filter((file) => file.path).map((file) => fs.unlink(file.path)));
     req.releaseCourseUpload?.();
   }
@@ -263,7 +268,7 @@ const generateQuestionsHandler = async (req, res, next) => {
     if (!sourceDocuments.length) {
       return res.status(400).json({
         success: false,
-        error: 'No readable text found in the uploaded PDFs. Please upload PDFs with extractable text.',
+        error: 'No readable text found in the uploaded documents. Please upload files with selectable text.',
       });
     }
 
@@ -486,7 +491,7 @@ const regenerateSingleHandler = async (req, res, next) => {
 
     const sourceDocuments = await loadSourceDocuments(project._id);
     if (!sourceDocuments.length) {
-      return res.status(400).json({ success: false, error: 'No readable text in uploaded PDFs.' });
+      return res.status(400).json({ success: false, error: 'No readable text in the uploaded documents.' });
     }
 
     const qIndex = findQuestionIndex(project, questionId);
@@ -495,7 +500,7 @@ const regenerateSingleHandler = async (req, res, next) => {
     }
 
     const existing = project.generatedQuestions[qIndex];
-    const qType  = questionType || existing.type || 'ShortAnswer';
+    const qType  = questionType || (VALID_TYPES.includes(existing.type) ? existing.type : 'ShortAnswer');
     const qMarks = marks        || existing.marks || 5;
     const qDiff  = difficulty   || existing.difficulty || 'Medium';
     const qTopic = topicName     || existing.topicName || 'General';

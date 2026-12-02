@@ -11,6 +11,7 @@ const ExamSession = require('../models/ExamSession');
 const EvaluationReport = require('../models/evaluation-report');
 const { uploadAnswerSheetFile, deleteAnswerSheetFile } = require('../services/documentService');
 const { validateStoredSheet } = require('../utils/fileValidation');
+const { detectStudentIdentity } = require('../services/studentIdentityService');
 const { limits } = require('../config/runtime');
 
 const assertOwnedSession = async (sessionId, teacherId) => {
@@ -34,6 +35,26 @@ const assertOwnedSession = async (sessionId, teacherId) => {
   return session;
 };
 
+const detectAnswerSheetIdentity = async (req, res) => {
+  const file = req.file;
+  if (!file) return res.status(400).json({ success: false, error: 'Select an answer sheet first.' });
+  try {
+    if (file.size > limits.maxAnswerSheetBytes) {
+      return res.status(413).json({ success: false, error: 'Answer sheet exceeds the supported size limit.' });
+    }
+    const mimeType = await validateStoredSheet(file.path, file.originalname, file.mimetype);
+    const buffer = await fs.promises.readFile(file.path);
+    const identity = await detectStudentIdentity({ mimeType, base64: buffer.toString('base64') });
+    return res.json({ success: true, data: identity });
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ success: false, error: error.message });
+    console.error('[ocrController] Identity detection failed:', error.message);
+    return res.json({ success: true, data: { studentName: '', rollNumber: '' } });
+  } finally {
+    _cleanFile(file.path);
+  }
+};
+
 const extractAnswerSheet = async (req, res, next) => {
   const file = req.file;
 
@@ -48,9 +69,9 @@ const extractAnswerSheet = async (req, res, next) => {
     return res.status(400).json({ success: false, error: 'Roll number is required as text.' });
   }
 
-  if (studentName !== undefined && typeof studentName !== 'string') {
+  if (typeof studentName !== 'string' || !studentName.trim()) {
     _cleanFile(file.path);
-    return res.status(400).json({ success: false, error: 'Student name must be text.' });
+    return res.status(400).json({ success: false, error: 'Student name is required as text.' });
   }
 
   if (!sessionId) {
@@ -114,7 +135,7 @@ const extractAnswerSheet = async (req, res, next) => {
     _cleanFile(file.path);
     return res.status(200).json({
       success: true,
-      message: 'Answer sheet stored. Scoring will read the photo/PDF with a vision LLM against the marking scheme.',
+      message: 'Answer sheet saved and ready for review.',
       data: { answerSheetId: sheetDoc._id, rollNumber: sheetDoc.rollNumber,
         studentName: sheetDoc.studentName, sessionId: sheetDoc.sessionId, fileUrl: sheetDoc.fileUrl },
     });
@@ -184,6 +205,7 @@ function _cleanFile(filePath) {
 }
 
 module.exports = {
+  detectAnswerSheetIdentity,
   extractAnswerSheet,
   listAnswerSheets,
   getAnswerSheet,

@@ -12,7 +12,7 @@
  * topic gets a meaningful share of the prompt's evidence budget.
  */
 
-const TYPE_ORDER = ['MCQ', 'FillInTheBlanks', 'ShortAnswer', 'MediumAnswer', 'LongAnswer'];
+const TYPE_ORDER = ['MCQ', 'FillInTheBlanks', 'ShortAnswer'];
 const DIFFICULTY_CYCLE = ['Easy', 'Medium', 'Hard'];
 
 /** Keep each LLM call small so its evidence stays focused and it stays accurate. */

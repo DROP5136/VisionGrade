@@ -37,6 +37,14 @@ describe('grading correctness', () => {
     expect(stepMarkQuestion(question, {}, 'colorful').marksAwarded).toBe(0);
   });
 
+  test('fill-in symbol answers remain valid and distinct from other symbols', () => {
+    const question = { questionNumber: 5, type: 'FillInTheBlanks', marks: 1, correctAnswer: '$' };
+    expect(stepMarkQuestion(question, {}, '$').marksAwarded).toBe(1);
+    expect(stepMarkQuestion(question, {}, '#').marksAwarded).toBe(0);
+    expect(stepMarkQuestion({ ...question, correctAnswer: 'C++' }, {}, 'C').marksAwarded).toBe(0);
+    expect(stepMarkQuestion({ ...question, correctAnswer: 'C++' }, {}, 'C++').marksAwarded).toBe(1);
+  });
+
   test('missing, duplicate, or unknown question evaluations fail explicitly', () => {
     const questions = [descriptive, { ...descriptive, questionNumber: 2 }];
     const row = { questionNumber: 1, studentAnswer: '', marksAwarded: 0, criteria: [{ point: descriptive.markingCriteria[0].point, matchLevel: 'none', marksAwarded: 0 }] };

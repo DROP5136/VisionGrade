@@ -31,10 +31,10 @@ const validateAnswer = (question) => {
   if (!text(question.modelAnswer)) errors.push('model answer is required');
   if (!Array.isArray(criteria) || !criteria.length) errors.push('marking criteria are required');
   else {
-    if (criteria.some((c) => !text(c.point) || !Number.isFinite(Number(c.marks)) || Number(c.marks) <= 0)) {
+    if (criteria.some((c) => !c || !text(c.point) || !Number.isFinite(Number(c.marks)) || Number(c.marks) <= 0)) {
       errors.push('each criterion needs a point and positive marks');
     }
-    const total = criteria.reduce((sum, c) => sum + Number(c.marks), 0);
+    const total = criteria.reduce((sum, c) => sum + Number(c?.marks), 0);
     if (Number.isFinite(marks) && Math.abs(total - marks) > 0.000001) errors.push('criterion marks must equal question marks');
     if (objective(question.type) && criteria.length !== 1) errors.push('objective questions require one full-marks criterion');
   }
@@ -46,8 +46,9 @@ const validateAnswer = (question) => {
   }
   if (question.type === 'FillInTheBlanks') {
     if (!text(question.correctAnswer)) errors.push('fill-in answer is required');
-    if (!Array.isArray(question.acceptedAnswers || [])) errors.push('alternatives must be an array');
-    else if (question.acceptedAnswers.some((a) => !text(a))) errors.push('alternatives cannot be empty');
+    const alternatives = question.acceptedAnswers ?? [];
+    if (!Array.isArray(alternatives)) errors.push('alternatives must be an array');
+    else if (alternatives.some((a) => !text(a))) errors.push('alternatives cannot be empty');
   }
   return errors.map((error) => `${id}: ${error}`);
 };

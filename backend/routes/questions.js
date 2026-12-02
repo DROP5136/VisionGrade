@@ -14,6 +14,7 @@ const { protect } = require('../middleware/authMiddleware');
 
 router.post('/upload-pdfs', protect, uploadPDFs);
 router.post('/upload-pdf',  protect, uploadPDFs);  // legacy alias
+router.post('/upload-documents', protect, uploadPDFs);
 
 router.post('/generate', protect, generateQuestionsHandler);
 router.post('/regenerate-single', protect, regenerateSingleHandler);

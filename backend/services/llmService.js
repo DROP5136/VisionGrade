@@ -50,7 +50,7 @@ const getGemini = () => {
 // ─────────────────────────────────────────────────────────────────────────────
 const TOPIC_DETECTION_SYSTEM_PROMPT = `You are an expert educational content analyst specializing in curriculum design and academic assessment.
 
-Your task is to analyze the provided text extracted from one or more academic PDF documents (textbooks, lecture notes, study materials, etc.) and extract a structured list of distinct, teachable topics that a teacher could use to build a question paper.
+Your task is to analyze the provided text extracted from one or more academic course documents (PDFs or presentations) and extract a structured list of distinct, teachable topics that a teacher could use to build a question paper.
 
 ## Rules for Topic Extraction
 
@@ -100,7 +100,7 @@ const buildUserPrompt = (extractedTexts, subject) => {
     .map((t, i) => `=== DOCUMENT ${i + 1} ===\n${t}`)
     .join('\n\n');
 
-  return `${subjectHint}\n\nPlease analyse the following extracted PDF text and return the topic list as specified:\n\n${combinedText}`;
+  return `${subjectHint}\n\nPlease analyse the following course document text and return the topic list as specified:\n\n${combinedText}`;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

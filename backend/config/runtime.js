@@ -19,7 +19,8 @@ const limits = Object.freeze({
 
 const publicLimits = () => ({
   coursePdf: { maxFiles: limits.maxCoursePdfFiles, maxFileMB: fileMb,
-    maxUploadMB: limits.maxCourseUploadBytes / MIB, maxPages: limits.maxCoursePdfPages },
+    maxUploadMB: limits.maxCourseUploadBytes / MIB, maxPages: limits.maxCoursePdfPages,
+    formats: ['PDF', 'PPT', 'PPTX'] },
   answerSheet: { maxFileMB: fileMb, maxPages: limits.maxAnswerSheetPages,
     formats: ['PDF', 'JPEG', 'PNG', 'WEBP'] },
   questionGeneration: { maxQuestions: MAX_QUESTIONS, maxQuestionsPerType: 50,

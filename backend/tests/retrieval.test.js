@@ -149,8 +149,8 @@ describe('question planning', () => {
     totalMarks: 25,
     questionTypes: {
       MCQ: { count: 5, marks: 1 },
-      ShortAnswer: { count: 3, marks: 2 },
-      LongAnswer: { count: 2, marks: 7 },
+      FillInTheBlanks: { count: 3, marks: 2 },
+      ShortAnswer: { count: 2, marks: 7 },
     },
   };
 

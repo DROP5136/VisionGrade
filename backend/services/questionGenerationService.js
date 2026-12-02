@@ -77,7 +77,7 @@ For each topic you receive VERBATIM EXCERPTS from the teacher's uploaded course 
 
 2. NO OUTSIDE KNOWLEDGE. Never introduce facts, figures, formulas or terms absent from the excerpts. If material is thin, test the most technical detail that IS present — never pad with textbook generalities.
 
-3. EVIDENCE. Set "sourceEvidence" to 15-40 consecutive words copied EXACTLY from one excerpt — the span the question tests. Never paraphrase or stitch spans. This is verified against the original PDF.
+3. EVIDENCE. Set "sourceEvidence" to 15-40 consecutive words copied EXACTLY from one excerpt — the span the question tests. Never paraphrase or stitch spans. This is verified against the original course document.
 
 4. SELF-CONTAINED. Write as for a printed exam paper. Never say "the document", "the excerpt", "according to the passage", or cite page numbers. Embed any needed context inside the question.
 
@@ -106,7 +106,6 @@ Use formal command words where appropriate: "State", "Derive", "Justify", "Compa
 - Scenario stem using names, values, relations or architectures FROM the excerpts, then ask for the consequence, correction or best choice
 - "Given [specific setup from text], determine / explain / compare …"
 - MCQ where all four options use terminology from the same topic and the correct answer requires understanding, not recognition of a definition heading
-- Multi-part LongAnswer: "(a) … (b) … (c) …" each part tied to a distinct detail in the excerpts
 
 Example — REJECTED: "What is self-attention?"
 Example — ACCEPTED: "In the encoder stack described, queries, keys and values all originate from the output of the previous layer. What property of self-attention does this arrangement enable compared with a fixed convolutional filter?"
@@ -117,11 +116,7 @@ Example — ACCEPTED: "In the encoder stack described, queries, keys and values 
 
 - FillInTheBlanks: one "______" in a sentence built from excerpt context; test a technical term, symbol, constant or relationship. correctAnswer is the exact missing word or short phrase.
 
-- ShortAnswer (typically 2-3 marks): requires 2-4 substantive sentences — a definition PLUS a consequence, OR an application to a case in the excerpts. correctAnswer lists the key points an examiner would expect.
-
-- MediumAnswer (typically 3-4 marks): one structured response (~80-120 words) — explain a process, derive a result, or compare two items using excerpt-specific details. correctAnswer is an outline of expected paragraphs/points.
-
-- LongAnswer (typically 5+ marks): explicitly multi-part "(a) (b) (c)" when marks ≥ 5. May require derivation, step-by-step algorithm, diagram description, or critical comparison — all grounded in the excerpts. correctAnswer outlines the full expected structure with partial-credit sub-points.
+- ShortAnswer: a concise, substantive response that uses details from the excerpts and covers the key points for full marks.
 
 ## Difficulty calibration
 
@@ -173,11 +168,7 @@ const qualityHint = (type, marks, difficulty) => {
   } else if (type === 'FillInTheBlanks') {
     parts.push('Blank a technical term, symbol, constant or relationship embedded in a sentence from the material');
   } else if (type === 'ShortAnswer') {
-    parts.push(`~${Math.max(2, m)} marks: 2-4 sentences — state AND apply/explain, not definition-only`);
-  } else if (type === 'MediumAnswer') {
-    parts.push(`${m} marks: structured paragraph (~80-120 words) — mechanism, derivation or comparison using excerpt-specific notation/examples`);
-  } else if (type === 'LongAnswer') {
-    parts.push(`${m} marks: multi-part (a)(b)(c) — derivation, algorithm steps, or critical analysis grounded in the excerpts`);
+    parts.push(`${m} marks: concise explanation or application using details from the excerpts`);
   }
 
   if (difficulty === 'Hard') {
@@ -798,7 +789,7 @@ const generateQuestions = async (config, documents, options = {}) => {
 
   const groundedCount = questions.filter((q) => q.grounded).length;
   console.log(
-    `[questionGenerationService] Done — ${questions.length} question(s), ${groundedCount} with evidence verified in the uploaded PDFs`
+    `[questionGenerationService] Done — ${questions.length} question(s), ${groundedCount} with evidence verified in the uploaded documents`
   );
 
   return {

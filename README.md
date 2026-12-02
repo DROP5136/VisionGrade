@@ -11,7 +11,7 @@ Scoring does **not** use OCR. Module 2 stores the sheet on Cloudinary and a visi
 
 ### Module 1 — Generate
 
-Exam details → upload syllabus PDFs → set topic budgets → generate and review questions → generate or edit answer drafts → approve each answer → finalize and export.
+Exam details → upload syllabus PDFs or PowerPoint presentations → set topic budgets → generate and review questions → generate or edit answer drafts → approve each answer → finalize and export.
 
 The teacher approves each model answer and its `markingCriteria` before finalization:
 
@@ -46,14 +46,14 @@ Teachers can override marks after scoring.
 | LLMs | Groq (paper generation) and Gemini (paper fallback); Module 2 scores with Gemini vision, falling back to Groq vision |
 | Auth | JWT for teachers |
 
-Local ports (macOS): frontend **5173**, API **5001**. Port 5000 is often taken by AirPlay.
+Local ports: frontend **5173**, API **5001**.
 
 ## Setup
 
 ```bash
 git clone https://github.com/sarthakk-sood/VisionGrade.git
 cd VisionGrade
-git checkout module2-vision-scoring
+git checkout phase-1-4-reliability
 ```
 
 ### Backend
@@ -78,7 +78,7 @@ Backend settings in `backend/.env`:
 
 Cloudinary requires `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`. `GROQ_API_KEY`, `GEMINI_API_KEY`, and `OPENROUTER_API_KEY` are optional at startup, but question generation and sheet scoring require a working configured provider. The backend exits with missing variable names if required configuration is absent; it does not print secret values.
 
-`MAX_FILE_SIZE_MB` must be 1–10 (default 10). Course uploads accept at most 10 PDFs and 30 MB combined, or 10 times the configured file size if that is smaller; each PDF is limited to 200 pages. Answer sheets accept PDF, JPEG, PNG, or WebP up to the configured per-file size. PDF fallback scoring supports at most 10 pages. The frontend reads these limits from `GET /api/health/limits`. Set `LLM_BATCH_PAUSE_MS=0` to disable the inter-batch pause.
+`MAX_FILE_SIZE_MB` must be 1–10 (default 10). Course uploads accept at most 10 PDF, PPT, or PPTX files and 30 MB combined, or 10 times the configured file size if that is smaller; each PDF is limited to 200 pages and each presentation to 200 slides. Presentations with image-only slides require a configured Gemini key for text extraction. Answer sheets accept PDF, JPEG, PNG, or WebP up to the configured per-file size. PDF fallback scoring supports at most 10 pages. The frontend reads these limits from `GET /api/health/limits`. Set `LLM_BATCH_PAUSE_MS=0` to disable the inter-batch pause.
 
 ### Frontend
 

@@ -7,8 +7,6 @@ import Input from '../common/Input';
 const QUESTION_TYPES = [
   { value: 'MCQ', label: 'MCQ' },
   { value: 'ShortAnswer', label: 'Short Answer' },
-  { value: 'MediumAnswer', label: 'Medium Answer' },
-  { value: 'LongAnswer', label: 'Long Answer' },
   { value: 'FillInTheBlanks', label: 'Fill in the Blanks' },
 ];
 
@@ -34,7 +32,7 @@ export function questionToForm(q, topics = []) {
   }
   return {
     questionText: q.text || q.questionText || '',
-    type: q.type || 'ShortAnswer',
+    type: QUESTION_TYPES.some((type) => type.value === q.type) ? q.type : 'ShortAnswer',
     difficulty: q.difficulty || 'Medium',
     marks: q.marks ?? 2,
     topicName: q.topic || q.topicName || '',

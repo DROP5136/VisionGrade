@@ -19,6 +19,7 @@ const sourceDocumentSchema = new mongoose.Schema({
     required: true,
   },
   filename:      { type: String },
+  fileType:      { type: String, default: 'application/pdf' },
   pdfUrl:        { type: String },
   publicId:      { type: String },   // Cloudinary public_id for deletion
   extractedText: { type: String },

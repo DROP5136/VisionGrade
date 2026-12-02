@@ -160,7 +160,7 @@ const doc = new Document({
       bullet('examsessions — finalized papers with modelAnswer, markingScheme, answerProvider'),
       bullet('answersheets, evaluationreports — Module 2 (not wired)'),
       p('Project status: uploaded → topics_detected → paper_generated → approved'),
-      p('Question types: MCQ, ShortAnswer, MediumAnswer, LongAnswer, FillInTheBlanks'),
+      p('Question types: MCQ, Short Answer, Fill in the Blanks'),
 
       h1('9. LLM Architecture'),
       bullet('Topic detection — llmService.js — Groq llama-3.1-8b-instant → Gemini fallback'),

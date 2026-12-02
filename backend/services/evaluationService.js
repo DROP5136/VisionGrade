@@ -210,10 +210,16 @@ const stepMarkMcq = (question, llmRow, studentAnswer) => {
 };
 
 /** Fill-in-the-blank / one-word answers are also all-or-nothing — exact (normalized) match only. */
+const normalizeFillAnswer = (value) => {
+  const compact = String(value ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+  const withoutSentencePunctuation = compact.replace(/^["'`([{\s]+|["'`\])}\s.,!?;:]+$/g, '');
+  return withoutSentencePunctuation || compact;
+};
+
 const stepMarkFillInTheBlank = (question, llmRow, studentAnswer) => {
   const maxMarks = Number(question.marks) || 0;
-  const keys = [question.correctAnswer, ...(question.acceptedAnswers || [])].map(normalize).filter(Boolean);
-  const given = normalize(studentAnswer);
+  const keys = [question.correctAnswer, ...(question.acceptedAnswers || [])].map(normalizeFillAnswer).filter(Boolean);
+  const given = normalizeFillAnswer(studentAnswer);
   if (!keys.length) throw new Error(`Q${question.questionNumber}: fill-in question has no answer key`);
   return { breakdown: [], marksAwarded: keys.includes(given) ? maxMarks : 0 };
 };

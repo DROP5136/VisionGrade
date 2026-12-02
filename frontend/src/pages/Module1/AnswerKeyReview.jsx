@@ -5,9 +5,10 @@ import Sidebar from '../../components/layout/Sidebar';
 import PageContainer from '../../components/layout/PageContainer';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
-import { sessionApi } from '../../services/api';
+import { sessionApi, teacherMessage } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { PAGE_BG } from '../../utils/theme';
+import { displayType } from '../../utils/questionTypes';
 
 const errorText = (err) => err?.response?.data?.error || err.message || 'Request failed';
 
@@ -113,13 +114,13 @@ export default function AnswerKeyReview() {
                 <Card key={question.id} className="space-y-4 p-5">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-xs font-semibold text-blue-700">Question {index + 1} · {question.type} · {question.marks} marks</p>
+                      <p className="text-xs font-semibold text-blue-700">Question {index + 1} · {displayType(question.type)} · {question.marks} marks</p>
                       <h2 className="mt-1 font-semibold text-slate-900">{question.questionText}</h2>
                       {question.options?.length > 0 && <p className="mt-2 text-xs text-slate-600">{question.options.join(' | ')}</p>}
                     </div>
-                    <span className="rounded-lg bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">{question.answerStatus} · {question.answerSource || 'source unknown'}</span>
+                    <span className="rounded-lg bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">{question.answerStatus}</span>
                   </div>
-                  {question.errors.length > 0 && <p className="text-xs text-amber-700">{question.errors.join('; ')}</p>}
+                  {question.errors.length > 0 && <p className="text-xs text-amber-700">{question.errors.map((message) => teacherMessage(message)).join('; ')}</p>}
                   {(question.type === 'MCQ' || question.type === 'FillInTheBlanks') && (
                     <label className="block text-sm font-medium text-slate-700">Correct answer
                       <input className="mt-1 w-full rounded-lg border border-slate-300 p-2" value={value.correctAnswer || ''} onChange={(e) => edit(question.id, { correctAnswer: e.target.value })} disabled={draft.finalized} />
@@ -130,7 +131,7 @@ export default function AnswerKeyReview() {
                       <textarea className="mt-1 w-full rounded-lg border border-slate-300 p-2" value={(value.acceptedAnswers || []).join('\n')} onChange={(e) => edit(question.id, { acceptedAnswers: e.target.value.split('\n').map((a) => a.trim()).filter(Boolean) })} disabled={draft.finalized} />
                     </label>
                   )}
-                  <label className="block text-sm font-medium text-slate-700">Model answer
+                  <label className="block text-sm font-medium text-slate-700">Suggested answer
                     <textarea className="mt-1 min-h-24 w-full rounded-lg border border-slate-300 p-2" value={value.modelAnswer || ''} onChange={(e) => edit(question.id, { modelAnswer: e.target.value })} disabled={draft.finalized} />
                   </label>
                   <div className="space-y-2">

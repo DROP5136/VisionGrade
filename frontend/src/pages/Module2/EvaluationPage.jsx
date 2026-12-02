@@ -8,9 +8,11 @@ import Card          from '../../components/common/Card';
 import Button        from '../../components/common/Button';
 import StatusBadge   from '../../components/common/StatusBadge';
 import EmptyState    from '../../components/common/EmptyState';
+import SessionSelector from '../../components/common/SessionSelector';
 import { useAppStore } from '../../store/useAppStore';
 import { evaluationApi } from '../../services/api';
 import { PAGE_BG } from '../../utils/theme';
+import { formatPercent } from '../../utils/formatPercent';
 
 const M2_STEPS = ['Select Exam', 'Upload Sheets', 'Review', 'Results'];
 
@@ -50,6 +52,12 @@ export default function EvaluationPage() {
     loadEvaluationReports(selectedSessionId);
     loadAnswerSheets(selectedSessionId);
   }, [selectedSessionId, loadEvaluationReports, loadAnswerSheets]);
+
+  useEffect(() => {
+    setSelectedReportId(null);
+    setDraftMarks({});
+    setError('');
+  }, [selectedSessionId]);
 
   const selectedReport = useMemo(
     () => evaluationReports.find((r) => r.id === selectedReportId) || evaluationReports[0] || null,
@@ -155,9 +163,11 @@ export default function EvaluationPage() {
           <div className="flex-1 min-w-0">
             <Stepper steps={M2_STEPS} currentStep={4} />
 
+            <div className="mb-5"><SessionSelector disabled={busy} /></div>
+
             <div className="mb-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
               {[
-                { label: 'Average Score', value: `${avgScore}%` },
+                { label: 'Average Score', value: formatPercent(avgScore) },
                 { label: 'Top Performer', value: top?.studentName || top?.rollNumber || '—' },
                 { label: 'Pending sheets', value: unevaluated },
                 { label: 'Evaluated', value: evaluationReports.length },
@@ -224,7 +234,7 @@ export default function EvaluationPage() {
                             <td className="px-5 py-3 font-semibold text-slate-900">{r.studentName || '—'}</td>
                             <td className="px-4 py-3 text-slate-600">{r.rollNumber}</td>
                             <td className="px-4 py-3">{r.marksObtained}/{r.totalMarks}</td>
-                            <td className={`px-4 py-3 font-black ${scoreColor(r.percentage)}`}>{r.percentage}%</td>
+                            <td className={`px-4 py-3 font-black ${scoreColor(r.percentage)}`}>{formatPercent(r.percentage)}</td>
                             <td className="px-4 py-3">
                               <StatusBadge tone={r.status === 'approved' ? 'success' : 'info'}>{r.status}</StatusBadge>
                             </td>

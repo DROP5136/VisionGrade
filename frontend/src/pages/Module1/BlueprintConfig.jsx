@@ -18,7 +18,7 @@ import { StepGuard } from '../../hooks/useWorkflow';
 import { countByType } from '../../utils/questionTypes';
 import { PAGE_BG } from '../../utils/theme';
 
-const M1_STEPS = ['Exam Details', 'Upload PDFs', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
+const M1_STEPS = ['Exam Details', 'Upload Documents', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
 
 function ExportButton({ icon: Icon, title, subtitle, onClick, primary = false, loading = false }) {
   return (
@@ -58,9 +58,13 @@ export default function BlueprintConfig() {
   const finalizeExamSession = useAppStore((s) => s.finalizeExamSession);
   const finalizeLoading     = useAppStore((s) => s.finalizeLoading);
   const finalizeError       = useAppStore((s) => s.finalizeError);
-  const exportSessionId     = useAppStore((s) => s.finalizedSessionId || s.selectedSessionId);
+  const finalizedSessionId  = useAppStore((s) => s.finalizedSessionId);
+  const selectedSessionId   = useAppStore((s) => s.selectedSessionId);
+  const examSessions        = useAppStore((s) => s.examSessions);
 
   const approvedCount = questions.filter((q) => q.approved).length;
+  const exportSessionId = [finalizedSessionId, selectedSessionId]
+    .find((id) => examSessions.some((session) => session.id === id && session.projectId === projectId));
 
   const handleCreateSession = async () => {
     if (!projectId) {
@@ -81,8 +85,9 @@ export default function BlueprintConfig() {
     window.location.href = sessionApi.exportAnswerKeyUrl(exportSessionId);
   };
 
-  const totalMarks = examInfo.totalMarks || topics.reduce((sum, t) => sum + (t.marks || 0), 0);
-  const { mcq: mcqCount, short: shortCount, long: longCount } = countByType(questions);
+  const selectedTopics = topics.filter((topic) => topic.isSelected === true && Number(topic.marks) > 0);
+  const totalMarks = examInfo.totalMarks || selectedTopics.reduce((sum, topic) => sum + Number(topic.marks), 0);
+  const { mcq: mcqCount, short: shortCount, fill: fillCount } = countByType(questions);
   const easy       = questions.filter((q) => q.difficulty === 'Easy').length;
   const medium     = questions.filter((q) => q.difficulty === 'Medium').length;
   const hard       = questions.filter((q) => q.difficulty === 'Hard').length;
@@ -105,7 +110,7 @@ export default function BlueprintConfig() {
               <div className="min-w-0">
                 <p className="font-semibold text-slate-900">Question paper is ready for export</p>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  {questions.length} questions · {totalMarks} marks · All topics covered
+                  {questions.length} questions · {totalMarks} marks · Selected topics covered
                 </p>
               </div>
               <StatusBadge tone="success" dot pulse className="ml-auto shrink-0">
@@ -124,7 +129,7 @@ export default function BlueprintConfig() {
                   <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-slate-500">Exam Blueprint</p>
                   <h3 className="mt-1 text-base font-bold text-slate-900">Topic Weightage Summary</h3>
                   <div className="mt-4 space-y-4">
-                    {topics.filter((t) => t.isSelected !== false).map((t, i) => {
+                    {selectedTopics.map((t, i) => {
                       const dot = DOT_COLORS[i % DOT_COLORS.length];
                       const weight = t.weightage ?? (totalMarks ? Math.round(((t.marks || 0) / totalMarks) * 100) : 0);
                       return (
@@ -154,7 +159,7 @@ export default function BlueprintConfig() {
                     {[
                       { label: 'MCQ',          count: mcqCount,   pct: Math.round(mcqCount / total * 100),   tone: 'purple' },
                       { label: 'Short Answer', count: shortCount, pct: Math.round(shortCount / total * 100), tone: 'blue'   },
-                      { label: 'Long Answer',  count: longCount,  pct: Math.round(longCount / total * 100),  tone: 'amber'  },
+                      { label: 'Fill in the Blanks', count: fillCount, pct: Math.round(fillCount / total * 100), tone: 'amber' },
                     ].map((row) => (
                       <div key={row.label}>
                         <div className="mb-1 flex justify-between text-xs">
@@ -197,7 +202,7 @@ export default function BlueprintConfig() {
                   <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-slate-500">Marks</p>
                   <h3 className="mt-1 text-base font-bold text-slate-900">Marks per Topic</h3>
                   <div className="mt-4 space-y-3">
-                    {topics.map((t) => {
+                    {selectedTopics.map((t) => {
                       const pct = Math.round((t.marks / (totalMarks || 100)) * 100);
                       return (
                         <div key={t.id}>

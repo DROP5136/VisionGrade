@@ -3,6 +3,7 @@ import { CheckCircle2, RefreshCw, Trash2 } from 'lucide-react';
 import Card from '../common/Card';
 import StatusBadge from '../common/StatusBadge';
 import Button from '../common/Button';
+import { displayType } from '../../utils/questionTypes';
 
 export default function QuestionCard({ question, onApprove, onRegenerate, onDelete, onChange }) {
   return (
@@ -10,7 +11,7 @@ export default function QuestionCard({ question, onApprove, onRegenerate, onDele
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <StatusBadge tone={question.approved ? 'success' : 'warning'}>{question.type}</StatusBadge>
+            <StatusBadge tone={question.approved ? 'success' : 'warning'}>{displayType(question.type)}</StatusBadge>
             <span className="text-sm text-slate-500">{question.marks} marks</span>
           </div>
           <div className="flex items-center gap-2">

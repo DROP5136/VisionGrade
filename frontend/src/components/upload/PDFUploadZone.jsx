@@ -25,7 +25,7 @@ export default function PDFUploadZone({ title = 'Upload PDF', progress = 0, stat
         </div>
         <h4 className="mt-4 text-xl font-semibold text-slate-900">Drag and drop your PDF here</h4>
         <p className="mt-2 text-sm leading-6 text-slate-500">
-          PDF only, up to 10MB. VISIONGRADE validates structure, extracts topics, and prepares the next stage automatically.
+          Upload a PDF of up to 10 MB to prepare topics for your question paper.
         </p>
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <Button icon={<FileUp className="h-4 w-4" />}>Browse file</Button>

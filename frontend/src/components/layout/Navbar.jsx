@@ -35,6 +35,7 @@ export default function Navbar() {
   const user = useAppStore((s) => s.user);
   const logout = useAppStore((s) => s.logout);
   const examSessions = useAppStore((s) => s.examSessions);
+  const selectedSessionId = useAppStore((s) => s.selectedSessionId);
   const loadSessionsFromBackend = useAppStore((s) => s.loadSessionsFromBackend);
   const initials = (user?.name || 'U').split(' ').map((n) => n[0]).join('').slice(0, 2);
   const roleLabel = (user?.role || 'Faculty').split(' ')[0].toUpperCase();
@@ -50,7 +51,7 @@ export default function Navbar() {
     if (!examSessions.length) loadSessionsFromBackend();
   }, [examSessions.length, loadSessionsFromBackend]);
 
-  const notifications = buildActivityTimeline(examSessions).slice(0, 6);
+  const notifications = buildActivityTimeline(examSessions.filter((session) => session.id === selectedSessionId)).slice(0, 6);
   const unreadCount = notifications.filter((n) => !readIds.has(n.id)).length;
 
   const markAllRead = () => {

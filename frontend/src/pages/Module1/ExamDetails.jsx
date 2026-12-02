@@ -12,16 +12,17 @@ import { StepGuard } from '../../hooks/useWorkflow';
 import { useAppStore } from '../../store/useAppStore';
 import { PAGE_BG } from '../../utils/theme';
 
-const M1_STEPS = ['Exam Details', 'Upload PDFs', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
+const M1_STEPS = ['Exam Details', 'Upload Documents', 'Topics & Weightage', 'Generate Questions', 'Review Questions', 'Export'];
 
 const INPUT_CLS = 'w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 placeholder-slate-600 backdrop-blur transition focus:border-blue-400/40 focus:outline-none focus:ring-1 focus:ring-blue-200';
 const LABEL_CLS = 'mb-1.5 block text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500';
 
 const SEMESTERS = ['I Semester','II Semester','III Semester','IV Semester','V Semester','VI Semester','VII Semester','VIII Semester'];
-const Q_TYPES   = ['MCQ','ShortAnswer','MediumAnswer','LongAnswer','Mixed'];
+const Q_TYPES   = ['MCQ', 'ShortAnswer', 'FillInTheBlanks', 'Mixed'];
+const Q_TYPE_LABELS = { ShortAnswer: 'Short Answer', FillInTheBlanks: 'Fill in the Blanks' };
 const DIFFS     = ['Easy','Medium','Hard','Mixed'];
 
-function ToggleGroup({ options, value, onChange, colorMap = {} }) {
+function ToggleGroup({ options, value, onChange, colorMap = {}, labels = {} }) {
   return (
     <div className="flex flex-wrap gap-2">
       {options.map((opt) => {
@@ -40,7 +41,7 @@ function ToggleGroup({ options, value, onChange, colorMap = {} }) {
                 : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-white/[0.07] hover:text-slate-600',
             ].join(' ')}
           >
-            {opt}
+            {labels[opt] || opt}
           </motion.button>
         );
       })}
@@ -58,7 +59,7 @@ export default function ExamDetails() {
     examName: examInfo.examTitle || '', subject: examInfo.subject || '', subjectCode: '',
     academicYear: '2025–26', semester: 'IV Semester',
     session: '', totalMarks: examInfo.totalMarks || 100,
-    questionType: examInfo.questionType || 'Mixed', difficulty: examInfo.difficulty || 'Mixed',
+    questionType: Q_TYPES.includes(examInfo.questionType) ? examInfo.questionType : 'Mixed', difficulty: examInfo.difficulty || 'Mixed',
   });
   const [errors, setErrors] = useState({});
 
@@ -161,7 +162,7 @@ export default function ExamDetails() {
                   <div className="space-y-6">
                     <div>
                       <label className={LABEL_CLS}>Question Type</label>
-                      <ToggleGroup options={Q_TYPES} value={form.questionType} onChange={(v) => set('questionType', v)} />
+                      <ToggleGroup options={Q_TYPES} value={form.questionType} onChange={(v) => set('questionType', v)} labels={Q_TYPE_LABELS} />
                     </div>
                     <div>
                       <label className={LABEL_CLS}>Difficulty Level</label>
@@ -175,14 +176,14 @@ export default function ExamDetails() {
                     <ClipboardList className="h-4 w-4 text-blue-600" />
                     <p className="text-xs font-semibold text-slate-900">{form.examName}</p>
                     {form.totalMarks > 0 && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-500">{form.totalMarks} marks</span>}
-                    {form.questionType && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] text-blue-600">{form.questionType}</span>}
+                    {form.questionType && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] text-blue-600">{Q_TYPE_LABELS[form.questionType] || form.questionType}</span>}
                   </motion.div>
                 )}
                 {/* ── Actions ── */}
                 <div className="flex items-center justify-between pt-1">
                   <Button variant="ghost" onClick={() => navigate('/dashboard')}>Cancel</Button>
                   <Button onClick={handleContinue} icon={<ArrowRight className="h-4 w-4" />}>
-                    Continue to Upload PDFs
+                    Continue to Upload Documents
                   </Button>
                 </div>
               </div>

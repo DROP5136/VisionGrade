@@ -70,7 +70,7 @@ export default function LoginPage() {
           </div>
 
           <p className="mt-4 text-sm leading-7 text-slate-500">
-            Access the AI-assisted academic evaluation workspace with secure password login.
+            Sign in to manage question papers and student evaluations.
           </p>
 
           <form onSubmit={handleLogin} className="mt-8 space-y-5">

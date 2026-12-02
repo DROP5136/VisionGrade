@@ -8,6 +8,21 @@ const defaultBlueprint = {
   difficultySplit: { easy: 0, medium: 0, hard: 0 },
 };
 
+const DEFAULT_QUESTION_TYPES = {
+  MCQ: { count: 0, marks: 1 },
+  ShortAnswer: { count: 0, marks: 2 },
+  FillInTheBlanks: { count: 0, marks: 1 },
+};
+
+const normalizeExamInfo = (info = {}) => ({
+  examTitle: '', subject: '', totalMarks: 100, durationMinutes: 90, instructions: [],
+  ...info,
+  questionType: ['MCQ', 'ShortAnswer', 'FillInTheBlanks', 'Mixed'].includes(info.questionType)
+    ? info.questionType : 'Mixed',
+  questionTypes: Object.fromEntries(Object.entries(DEFAULT_QUESTION_TYPES).map(([type, defaults]) =>
+    [type, { ...defaults, ...info.questionTypes?.[type] }])),
+});
+
 // ─── Store ────────────────────────────────────────────────────────────────────
 function loadStoredUser() {
   try {
@@ -103,6 +118,10 @@ const persistWorkflow = (state) => {
   if (state.examInfo) localStorage.setItem('vg_exam_info', JSON.stringify(state.examInfo));
 };
 
+let answerSheetsRequestId = 0;
+let evaluationReportsRequestId = 0;
+let sessionsRequestId = 0;
+
 export const useAppStore = create((set, get) => ({
   user: defaultUser,
 
@@ -136,20 +155,7 @@ export const useAppStore = create((set, get) => ({
   llmProvider:     null,
 
   // ─── Exam Info (teacher fills on QuestionGeneration page) ─────────────────────
-  examInfo: workflowState.examInfo || {
-    examTitle:       '',
-    subject:         '',
-    totalMarks:      100,
-    durationMinutes: 90,
-    instructions:    [],
-    questionTypes: {
-      MCQ:             { count: 0, marks: 1 },
-      ShortAnswer:     { count: 0, marks: 2 },
-      MediumAnswer:    { count: 0, marks: 3 },
-      LongAnswer:      { count: 0, marks: 5 },
-      FillInTheBlanks: { count: 0, marks: 1 },
-    },
-  },
+  examInfo: normalizeExamInfo(workflowState.examInfo || {}),
 
   // ─── Generated questions ───────────────────────────────────────────────────
   generatedQuestions: [],
@@ -192,26 +198,40 @@ export const useAppStore = create((set, get) => ({
       uploadedFiles:    [],
       groundedCount:      0,
       generationWarnings: [],
-      examInfo: {
-        examTitle: '', subject: '', totalMarks: 100, durationMinutes: 90,
-        instructions: [],
-        questionTypes: {
-          MCQ:             { count: 0, marks: 1 },
-          ShortAnswer:     { count: 0, marks: 2 },
-          MediumAnswer:    { count: 0, marks: 3 },
-          LongAnswer:      { count: 0, marks: 5 },
-          FillInTheBlanks: { count: 0, marks: 1 },
-        },
-      },
+      examInfo: normalizeExamInfo(),
     });
   },
 
   setUser:    (user)    => set({ user }),
 
   logout: () => {
+    sessionsRequestId += 1;
+    answerSheetsRequestId += 1;
+    evaluationReportsRequestId += 1;
     localStorage.removeItem('vg_token');
     localStorage.removeItem('vg_user');
+    localStorage.removeItem('vg_session_id');
+    localStorage.removeItem('vg_sheet_id');
+    localStorage.removeItem('vg_projectId');
+    localStorage.removeItem('vg_m1_step');
+    localStorage.removeItem('vg_exam_info');
     set({
+      selectedSessionId: null,
+      currentAnswerSheetId: null,
+      examSessions: [],
+      answerSheets: [],
+      evaluationReports: [],
+      evaluationSummary: null,
+      evaluationError: null,
+      finalizedSessionId: null,
+      sessionsLoading: false,
+      projectId: null,
+      m1CompletedStep: 0,
+      topics: [],
+      questions: [],
+      generatedQuestions: [],
+      uploadedFiles: [],
+      examInfo: normalizeExamInfo(),
       user: {
         name: 'Faculty User',
         role: 'Faculty Evaluator',
@@ -223,9 +243,15 @@ export const useAppStore = create((set, get) => ({
   setSession: (session) => set({ session }),
 
   selectSession: (id) => {
-    if (id) localStorage.setItem('vg_session_id', id);
+    const nextId = id || null;
+    if (get().selectedSessionId === nextId) return;
+    answerSheetsRequestId += 1;
+    evaluationReportsRequestId += 1;
+    if (nextId) localStorage.setItem('vg_session_id', nextId);
     else localStorage.removeItem('vg_session_id');
-    set({ selectedSessionId: id });
+    localStorage.removeItem('vg_sheet_id');
+    set({ selectedSessionId: nextId, currentAnswerSheetId: null,
+      answerSheets: [], evaluationReports: [], evaluationSummary: null, evaluationError: null });
   },
 
   createExamSession: (newSession) =>
@@ -567,7 +593,7 @@ export const useAppStore = create((set, get) => ({
       const formData = new FormData();
       formData.append('title',   title   || 'Untitled Project');
       formData.append('subject', subject || '');
-      files.forEach((f) => formData.append('pdfs', f));
+      files.forEach((f) => formData.append('documents', f));
 
       const data = await uploadApi.uploadPDFs(formData, (pct) => {
         // Update each uploaded file's progress in the store
@@ -589,6 +615,7 @@ export const useAppStore = create((set, get) => ({
               name:       doc.filename,
               size:       'uploaded',
               pages:      doc.pageCount,
+              fileType:   doc.fileType,
               uploadTime: new Date().toLocaleTimeString(),
               progress:   100,
               pdfUrl:     doc.pdfUrl,
@@ -680,7 +707,7 @@ export const useAppStore = create((set, get) => ({
         topicsError: null,
       };
       if (data.examInfo?.examTitle || data.examInfo?.subject) {
-        patch.examInfo = { ...get().examInfo, ...data.examInfo };
+        patch.examInfo = normalizeExamInfo({ ...get().examInfo, ...data.examInfo });
       }
       if (data.generatedQuestions?.length) {
         patch.generatedQuestions = data.generatedQuestions;
@@ -705,13 +732,14 @@ export const useAppStore = create((set, get) => ({
   // ─── Update exam info ────────────────────────────────────────────────────
   setExamInfo: (patch) =>
     set((s) => {
-      const examInfo = { ...s.examInfo, ...patch };
+      const examInfo = normalizeExamInfo({ ...s.examInfo, ...patch });
       persistWorkflow({ projectId: s.projectId, m1CompletedStep: s.m1CompletedStep, examInfo });
       return { examInfo };
     }),
 
   setQuestionType: (type, patch) =>
     set((s) => {
+      if (!Object.hasOwn(DEFAULT_QUESTION_TYPES, type)) return {};
       const examInfo = {
         ...s.examInfo,
         questionTypes: {
@@ -793,6 +821,7 @@ export const useAppStore = create((set, get) => ({
       const data = await sessionApi.finalize(projectId);
       const s = data.session;
       const mapped = mapApiSession(s, s.questions);
+      get().selectSession(s.id);
       set((state) => ({
         finalizedSessionId: s.id,
         finalizeLoading:    false,
@@ -802,9 +831,7 @@ export const useAppStore = create((set, get) => ({
             (es) => es.id !== s.id && es.projectId !== s.projectId
           ),
         ],
-        selectedSessionId: s.id,
       }));
-      localStorage.setItem('vg_session_id', s.id);
       get().completeM1Step(6);
       return s;
     } catch (err) {
@@ -822,12 +849,17 @@ export const useAppStore = create((set, get) => ({
       const data = await sessionApi.get(sessionId);
       const s = data.session;
       const mapped = mapApiSession(s, s.questions);
-      set((state) => ({
-        examSessions: [
-          mapped,
+      if (get().selectedSessionId !== sessionId) return mapped;
+      set((state) => {
+        const previous = state.examSessions.find((es) => es.id === mapped.id);
+        return { examSessions: [
+          { ...mapped, studentsEvaluated: previous?.studentsEvaluated ?? mapped.studentsEvaluated,
+            pendingSheets: previous?.pendingSheets ?? mapped.pendingSheets,
+            avgScore: previous?.avgScore ?? mapped.avgScore,
+            evaluationDate: previous?.evaluationDate ?? mapped.evaluationDate },
           ...state.examSessions.filter((es) => es.id !== mapped.id),
-        ],
-      }));
+        ] };
+      });
       return mapped;
     } catch {
       return null;
@@ -835,19 +867,31 @@ export const useAppStore = create((set, get) => ({
   },
 
   loadSessionsFromBackend: async () => {
+    const requestId = ++sessionsRequestId;
     set({ sessionsLoading: true });
     try {
       const data = await sessionApi.list();
+      if (requestId !== sessionsRequestId) return [];
       const mapped = (data.sessions || []).map((s) => mapApiSession(s));
-      set((state) => ({
-        sessionsLoading: false,
-        examSessions: mapped,
-        selectedSessionId: state.selectedSessionId || mapped[0]?.id || null,
+      const currentId = get().selectedSessionId;
+      const nextId = mapped.some((session) => session.id === currentId) ? currentId : mapped[0]?.id || null;
+      if (nextId !== currentId) get().selectSession(nextId);
+      set((state) => ({ sessionsLoading: false,
+        examSessions: mapped.map((session) => {
+          const previous = state.examSessions.find((item) => item.id === session.id);
+          return { ...session,
+            sessionQuestions: previous?.sessionQuestions || session.sessionQuestions,
+            studentsEvaluated: previous?.studentsEvaluated ?? session.studentsEvaluated,
+            pendingSheets: previous?.pendingSheets ?? session.pendingSheets,
+            avgScore: previous?.avgScore ?? session.avgScore,
+            evaluationDate: previous?.evaluationDate ?? session.evaluationDate,
+          };
+        }),
       }));
       get().loadEvaluationOverview();
       return mapped;
     } catch {
-      set({ sessionsLoading: false });
+      if (requestId === sessionsRequestId) set({ sessionsLoading: false });
       return [];
     }
   },
@@ -888,6 +932,7 @@ export const useAppStore = create((set, get) => ({
   },
 
   loadAnswerSheets: async (sessionId) => {
+    const requestId = ++answerSheetsRequestId;
     if (!sessionId) {
       set({ answerSheets: [] });
       return [];
@@ -895,29 +940,38 @@ export const useAppStore = create((set, get) => ({
     try {
       const data = await ocrApi.listBySession(sessionId);
       const sheets = data.sheets || [];
-      set({ answerSheets: sheets });
+      if (requestId === answerSheetsRequestId && get().selectedSessionId === sessionId) {
+        const currentId = get().currentAnswerSheetId;
+        if (currentId && !sheets.some((sheet) => sheet.id === currentId)) {
+          localStorage.removeItem('vg_sheet_id');
+          set({ answerSheets: sheets, currentAnswerSheetId: null });
+        } else set({ answerSheets: sheets });
+      }
       return sheets;
     } catch {
-      set({ answerSheets: [] });
+      if (requestId === answerSheetsRequestId && get().selectedSessionId === sessionId) set({ answerSheets: [] });
       return [];
     }
   },
 
   loadEvaluationReports: async (sessionId) => {
+    const requestId = ++evaluationReportsRequestId;
     if (!sessionId) {
       set({ evaluationReports: [], evaluationSummary: null });
       return null;
     }
     try {
       const data = await evaluationApi.list(sessionId);
-      set({
+      if (requestId === evaluationReportsRequestId && get().selectedSessionId === sessionId) set({
         evaluationReports: data.reports || [],
         evaluationSummary: data.summary || null,
         evaluationError: null,
       });
       return data;
     } catch (err) {
-      set({
+      if (requestId === evaluationReportsRequestId && get().selectedSessionId === sessionId) set({
+        evaluationReports: [],
+        evaluationSummary: null,
         evaluationError: err?.response?.data?.error || err.message || 'Failed to load evaluations',
       });
       return null;

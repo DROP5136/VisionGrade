@@ -1,4 +1,5 @@
-const TYPES = ['MCQ', 'FillInTheBlanks', 'ShortAnswer', 'MediumAnswer', 'LongAnswer'];
+const TYPES = ['MCQ', 'FillInTheBlanks', 'ShortAnswer'];
+const TYPE_LABELS = { MCQ: 'MCQ', FillInTheBlanks: 'Fill in the Blanks', ShortAnswer: 'Short Answer' };
 const DIFFICULTIES = ['Easy', 'Medium', 'Hard', 'Mixed'];
 const MAX_QUESTIONS = 100;
 const MAX_TOTAL_MARKS = 500;
@@ -35,12 +36,12 @@ const validateGenerationConfig = (examInfo, topics) => {
   let marks = 0;
   for (const [type, config] of Object.entries(questionTypes)) {
     if (!config || !integer(config.count, 0, 50) || !integer(config.marks, 1, 50)) {
-      throw invalid(`${type}: count must be 0–50 and marks per question 1–50, both whole numbers.`);
+      throw invalid(`${TYPE_LABELS[type]}: count must be 0–50 and marks per question 1–50, both whole numbers.`);
     }
     count += config.count;
     marks += config.count * config.marks;
     if (examInfo.questionType && examInfo.questionType !== 'Mixed' && type !== examInfo.questionType && config.count > 0) {
-      throw invalid(`Only ${examInfo.questionType} questions were selected in exam details.`);
+      throw invalid(`Only ${TYPE_LABELS[examInfo.questionType]} questions were selected in exam details.`);
     }
   }
   if (count < 1 || count > MAX_QUESTIONS) throw invalid(`Choose 1–${MAX_QUESTIONS} questions in total.`);

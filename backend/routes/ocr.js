@@ -13,6 +13,7 @@ const { limits } = require('../config/runtime');
 const { protect } = require('../middleware/authMiddleware');
 const {
   extractAnswerSheet,
+  detectAnswerSheetIdentity,
   listAnswerSheets,
   getAnswerSheet,
 } = require('../controllers/ocrController');
@@ -49,6 +50,7 @@ const upload = multer({
 });
 
 router.get('/session/:sessionId', protect, listAnswerSheets);
+router.post('/detect-identity', protect, upload.single('pdf'), detectAnswerSheetIdentity);
 router.post('/extract', protect, upload.single('pdf'), extractAnswerSheet);
 router.get('/:sheetId', protect, getAnswerSheet);
 

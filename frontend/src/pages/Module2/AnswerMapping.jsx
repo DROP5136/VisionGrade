@@ -9,10 +9,12 @@ import Card          from '../../components/common/Card';
 import Button        from '../../components/common/Button';
 import StatusBadge   from '../../components/common/StatusBadge';
 import EmptyState    from '../../components/common/EmptyState';
+import SessionSelector from '../../components/common/SessionSelector';
 import { useAppStore } from '../../store/useAppStore';
 import { evaluationApi } from '../../services/api';
 import { PAGE_BG } from '../../utils/theme';
 import { markingCriteriaLines } from '../../utils/markingCriteria';
+import { displayType } from '../../utils/questionTypes';
 
 const M2_STEPS = ['Select Exam', 'Upload Sheets', 'Review', 'Results'];
 
@@ -60,7 +62,7 @@ export default function AnswerMapping() {
 
   const handleEvaluate = async (sheetId) => {
     const reevaluate = selectedSheet?.status === 'evaluated' || selectedSheet?.status === 'evaluating';
-    if (selectedSheet?.status === 'evaluated' && !window.confirm('Re-score this student? The previous AI result will be saved in report history. Teacher-approved marks cannot be replaced.')) return;
+    if (selectedSheet?.status === 'evaluated' && !window.confirm('Re-score this student? The previous result will be saved in report history. Teacher-approved marks cannot be replaced.')) return;
     setError('');
     setEvaluatingId(sheetId);
     try {
@@ -105,6 +107,8 @@ export default function AnswerMapping() {
           <div className="flex-1 min-w-0">
             <Stepper steps={M2_STEPS} currentStep={3} />
 
+            <div className="mb-5"><SessionSelector disabled={Boolean(evaluatingId)} /></div>
+
             <div className="mb-5 grid grid-cols-3 gap-4">
               {[
                 { label: 'Sheets uploaded', value: answerSheets.length },
@@ -127,7 +131,7 @@ export default function AnswerMapping() {
             {evaluatingId && (
               <div className="mb-4 flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-700">
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-                Scoring this student's sheet with the vision LLM — this can take up to a couple of minutes, please wait…
+                Scoring this student's sheet. This may take a couple of minutes…
               </div>
             )}
 
@@ -210,7 +214,7 @@ export default function AnswerMapping() {
                       {questions.map((q) => (
                         <div key={q.id || q.questionNumber} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                           <p className="text-[10px] font-bold uppercase text-slate-500">
-                            Q{q.questionNumber} · {q.marks} marks · {q.type}
+                            Q{q.questionNumber} · {q.marks} marks · {displayType(q.type)}
                           </p>
                           <p className="mt-1 text-xs text-slate-800">{q.questionText}</p>
                           {markingCriteriaLines(q).length > 0 && (

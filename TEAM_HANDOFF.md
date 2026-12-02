@@ -194,7 +194,7 @@ Returns `{ mongodb: "connected" | "disconnected" }`
 ### Key subdocument: `generatedQuestions` (in Project) and `questions` (in ExamSession)
 ```js
 {
-  topicName, type,           // MCQ | ShortAnswer | MediumAnswer | LongAnswer | FillInTheBlanks
+  topicName, type,           // MCQ | ShortAnswer | FillInTheBlanks
   difficulty, marks,
   questionText, options[],   // MCQ only
   correctAnswer, modelAnswer, markingScheme, explanation,
@@ -219,9 +219,7 @@ Returns `{ mongodb: "connected" | "disconnected" }`
 
 **Answer types by question type** (in `answerGenerationService.js` SYSTEM_PROMPT):
 - MCQ → letter + explanation
-- ShortAnswer → 2–4 sentences
-- MediumAnswer → paragraph
-- LongAnswer → multi-part detailed answer
+- Short Answer → a concise response covering the marks available
 - FillInTheBlanks → exact fill + completed sentence
 
 ---
