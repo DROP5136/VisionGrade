@@ -5,6 +5,7 @@ const { unzipSync, strFromU8 } = require('fflate');
 const { limits } = require('../config/runtime');
 const { validateCourseDocument } = require('../utils/fileValidation');
 const { extractPresentationImageText } = require('./presentationImageService');
+const { extractLegacyPptText } = require('./legacyPptService');
 
 const textFromBody = (body) => {
   if (!body) return [];
@@ -57,31 +58,44 @@ const uploadAndParsePresentation = async (buffer, originalName, declaredMime) =>
   const mimeType = validateCourseDocument(buffer, originalName, declaredMime);
   const extension = path.extname(originalName).toLowerCase();
   let presentation;
+  let parseError;
   try {
     const parser = extension === '.ppt'
       ? await import('@office-open/ppt')
       : await import('@office-open/pptx');
     presentation = await parser.parsePresentation(new Uint8Array(buffer));
   } catch (err) {
-    throw Object.assign(new Error('Presentation could not be read. Check the file and try again.'), { statusCode: 415, cause: err });
+    parseError = err;
+    if (extension !== '.ppt') {
+      throw Object.assign(new Error('Presentation could not be read. Check the file and try again.'), { statusCode: 415, cause: err });
+    }
   }
 
-  const slides = presentation.slides || [];
-  if (!slides.length || slides.length > limits.maxCoursePdfPages) {
+  const slides = presentation?.slides || [];
+  let legacy;
+  if (extension === '.ppt' && (parseError || !slides.some((slide) => slideText(slide)))) {
+    try { legacy = await extractLegacyPptText(buffer); }
+    catch (err) {
+      if (err.statusCode) throw err;
+      throw Object.assign(new Error('Presentation could not be read. Check the file and try again.'), { statusCode: 415, cause: err });
+    }
+  }
+  const slideCount = legacy?.slideCount ?? slides.length;
+  if (!slideCount || slideCount > limits.maxCoursePdfPages) {
     throw Object.assign(new Error(`Presentations must have 1–${limits.maxCoursePdfPages} slides.`), { statusCode: 413 });
   }
   let xmlText = [];
   if (extension === '.pptx') {
-    try { xmlText = pptxSlideXmlText(buffer, slides.length); }
+    try { xmlText = pptxSlideXmlText(buffer, slideCount); }
     catch (error) { console.warn('[presentationService] Direct slide text extraction failed:', error.message); }
   }
-  let pages = slides.map((slide, index) => {
+  let pages = legacy?.pages || slides.map((slide, index) => {
     const parsed = slideText(slide);
     return { num: index + 1, text: xmlText[index]?.length > parsed.length ? xmlText[index] : parsed };
   }).filter((slide) => slide.text);
   if (!pages.length && extension === '.pptx') {
     try {
-      const imageText = await extractPresentationImageText(buffer, slides.length);
+      const imageText = await extractPresentationImageText(buffer, slideCount);
       pages = imageText.map((text, index) => ({ num: index + 1, text })).filter((slide) => slide.text);
     } catch (error) { console.warn('[presentationService] Slide image text extraction failed:', error.message); }
   }
@@ -110,7 +124,7 @@ const uploadAndParsePresentation = async (buffer, originalName, declaredMime) =>
     mimeType,
     extractedText,
     pages,
-    pageCount: slides.length,
+    pageCount: slideCount,
   };
 };
 
