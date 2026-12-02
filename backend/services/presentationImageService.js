@@ -44,7 +44,7 @@ const extractPresentationImageText = async (buffer, slideCount) => {
         if (batchBytes + imageBytes > 10_000_000) return;
         batchBytes += imageBytes;
         contents.push({ text: `Slide ${start + offset + 1}` });
-        contents.push({ inlineData: image });
+        contents.push({ inlineData: { mimeType: image.mimeType, data: image.base64 } });
       });
     });
     if (contents.length === 1) continue;

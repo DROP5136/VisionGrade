@@ -51,6 +51,7 @@ export default function DashboardPage() {
   const stats = buildDashboardStats(selectedSessions);
   stats[0] = { label: 'Paper Marks', value: String(selectedSession?.totalMarks ?? 0),
     delta: selectedSession?.examName || 'Choose a session' };
+  stats[1].delta = selectedSession ? 'In selected session' : 'Choose a session';
   const timeline = buildActivityTimeline(selectedSessions);
 
   const [search, setSearch] = useState('');
