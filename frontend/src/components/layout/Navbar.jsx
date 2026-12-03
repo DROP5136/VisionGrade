@@ -1,8 +1,26 @@
 import { useState, useRef, useEffect } from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, Bell, Menu, ChevronDown, UserCircle, LogOut } from 'lucide-react';
+import { Sparkles, Bell, Menu, ChevronDown, UserCircle, LogOut, CheckCircle2, Download, BookOpen, Plus } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { buildActivityTimeline } from '../../utils/sessionHelpers';
+
+const READ_NOTIFS_KEY = 'vg_read_notifications';
+
+const NOTIF_ICON = {
+  evaluation: CheckCircle2,
+  export:     Download,
+  session:    Plus,
+  blueprint:  BookOpen,
+};
+
+const loadReadIds = () => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(READ_NOTIFS_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+};
 
 const navItems = [
   { label: 'Home',           to: '/'                    },
@@ -13,14 +31,34 @@ const navItems = [
 ];
 
 export default function Navbar() {
+  const navigate = useNavigate();
   const user = useAppStore((s) => s.user);
-  const initials = user.name.split(' ').map((n) => n[0]).join('').slice(0, 2);
+  const logout = useAppStore((s) => s.logout);
+  const examSessions = useAppStore((s) => s.examSessions);
+  const selectedSessionId = useAppStore((s) => s.selectedSessionId);
+  const loadSessionsFromBackend = useAppStore((s) => s.loadSessionsFromBackend);
+  const initials = (user?.name || 'U').split(' ').map((n) => n[0]).join('').slice(0, 2);
+  const roleLabel = (user?.role || 'Faculty').split(' ')[0].toUpperCase();
 
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const profileRef = useRef(null);
 
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const notifRef = useRef(null);
+  const [readIds, setReadIds] = useState(loadReadIds);
+
+  useEffect(() => {
+    if (!examSessions.length) loadSessionsFromBackend();
+  }, [examSessions.length, loadSessionsFromBackend]);
+
+  const notifications = buildActivityTimeline(examSessions.filter((session) => session.id === selectedSessionId)).slice(0, 6);
+  const unreadCount = notifications.filter((n) => !readIds.has(n.id)).length;
+
+  const markAllRead = () => {
+    const next = new Set([...readIds, ...notifications.map((n) => n.id)]);
+    setReadIds(next);
+    localStorage.setItem(READ_NOTIFS_KEY, JSON.stringify([...next]));
+  };
 
   useEffect(() => {
     function handleClickOutside(event) {
@@ -31,32 +69,30 @@ export default function Navbar() {
         setIsNotifOpen(false);
       }
     }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
   return (
     <motion.header
-      className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#020617]/75 backdrop-blur-2xl"
+      className="sticky top-0 z-40 border-b border-slate-200 bg-white/90 backdrop-blur-xl shadow-sm"
       initial={{ y: -20, opacity: 0 }}
       animate={{ y: 0,   opacity: 1 }}
       transition={{ duration: 0.45, ease: 'easeOut' }}
     >
       <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
 
-        {/* ── Logo ── */}
-        <Link to="/" className="flex items-center gap-2.5 shrink-0">
-          <span className="grid h-9 w-9 place-items-center rounded-xl border border-blue-400/25 bg-blue-500/15 text-blue-200 shadow-[0_0_28px_rgba(59,130,246,0.3)]">
+        <Link to="/dashboard" className="flex shrink-0 items-center gap-2.5">
+          <span className="grid h-9 w-9 place-items-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600 shadow-sm">
             <Sparkles className="h-4 w-4" />
           </span>
           <div className="hidden sm:block">
-            <span className="text-sm font-black tracking-tight text-white">VISIONGRADE</span>
-            <p className="text-[9px] uppercase tracking-[0.3em] text-blue-400/70 -mt-0.5">AI Academic Platform</p>
+            <span className="text-sm font-black tracking-tight text-slate-900">VISIONGRADE</span>
+            <p className="-mt-0.5 text-[9px] uppercase tracking-[0.3em] text-slate-500">AI Academic Platform</p>
           </div>
         </Link>
 
-        {/* ── Nav ── */}
-        <nav className="hidden items-center gap-0.5 rounded-full border border-white/[0.07] bg-white/[0.035] px-1 py-1 lg:flex">
+        <nav className="hidden items-center gap-0.5 rounded-full border border-slate-200 bg-slate-50 px-1 py-1 lg:flex">
           {navItems.map((item) => (
             <NavLink
               key={item.to}
@@ -65,8 +101,8 @@ export default function Navbar() {
                 [
                   'rounded-full px-4 py-1.5 text-xs font-semibold transition-all duration-200',
                   isActive
-                    ? 'bg-blue-500 text-white shadow-lg shadow-blue-500/30'
-                    : 'text-slate-400 hover:bg-white/[0.05] hover:text-white',
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-white hover:text-slate-900',
                 ].join(' ')
               }
             >
@@ -75,20 +111,22 @@ export default function Navbar() {
           ))}
         </nav>
 
-        {/* ── Right ── */}
         <div className="flex items-center gap-2">
-          {/* Notifications Dropdown */}
           <div className="relative" ref={notifRef}>
-            <button 
+            <button
               onClick={() => setIsNotifOpen(!isNotifOpen)}
               className={`relative flex h-9 w-9 items-center justify-center rounded-xl border transition ${
-                isNotifOpen 
-                  ? 'border-blue-400/30 bg-blue-500/10 text-blue-300' 
-                  : 'border-white/[0.07] bg-white/[0.04] text-slate-400 hover:bg-white/[0.08] hover:text-white'
+                isNotifOpen
+                  ? 'border-blue-200 bg-blue-50 text-blue-600'
+                  : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-700'
               }`}
             >
               <Bell className="h-4 w-4" />
-              <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-blue-400 pulse-dot" />
+              {unreadCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[9px] font-bold text-white">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
             </button>
 
             <AnimatePresence>
@@ -98,35 +136,66 @@ export default function Navbar() {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 10, scale: 0.95 }}
                   transition={{ duration: 0.15 }}
-                  className="absolute right-0 mt-2 w-72 rounded-2xl border border-white/[0.08] bg-[#071226]/95 shadow-2xl backdrop-blur-xl z-50 overflow-hidden"
+                  className="absolute right-0 z-50 mt-2 w-72 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg"
                 >
-                  <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.02] px-4 py-3">
-                    <p className="text-sm font-bold text-white">Notifications</p>
-                    <button className="text-[10px] font-semibold text-blue-400 hover:text-blue-300">Mark all read</button>
+                  <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-3">
+                    <p className="text-sm font-bold text-slate-900">Notifications</p>
+                    <button
+                      onClick={markAllRead}
+                      disabled={unreadCount === 0}
+                      className="text-[10px] font-semibold text-blue-600 hover:text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:text-slate-400"
+                    >
+                      Mark all read
+                    </button>
                   </div>
-                  
-                  <div className="max-h-80 overflow-y-auto p-2 space-y-1">
-                    {[
-                      { id: 1, title: 'OCR Processing Complete', desc: 'CS2026-021 answer sheet processed.', time: '2m ago', unread: true },
-                      { id: 2, title: 'Session Evaluated', desc: 'DBMS Mid Semester is fully evaluated.', time: '1h ago', unread: true },
-                      { id: 3, title: 'Question Paper Ready', desc: 'Physics Prelims paper exported to PDF.', time: '3h ago', unread: false },
-                    ].map((notif) => (
-                      <div 
-                        key={notif.id} 
-                        className={`cursor-pointer rounded-xl p-3 transition hover:bg-white/[0.06] ${notif.unread ? 'bg-blue-500/[0.04]' : 'bg-transparent'}`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <p className={`text-xs font-semibold ${notif.unread ? 'text-white' : 'text-slate-300'}`}>{notif.title}</p>
-                          {notif.unread && <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-400" />}
-                        </div>
-                        <p className="mt-0.5 text-[10px] text-slate-400">{notif.desc}</p>
-                        <p className="mt-1.5 text-[9px] font-semibold text-slate-500">{notif.time}</p>
+
+                  <div className="max-h-80 space-y-1 overflow-y-auto p-2">
+                    {notifications.length === 0 ? (
+                      <div className="px-4 py-8 text-center">
+                        <p className="text-xs font-medium text-slate-600">No notifications</p>
+                        <p className="mt-1 text-[10px] text-slate-500">Activity from your sessions will appear here.</p>
                       </div>
-                    ))}
+                    ) : (
+                      notifications.map((n) => {
+                        const Icon = NOTIF_ICON[n.type] || Plus;
+                        const isRead = readIds.has(n.id);
+                        return (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => {
+                              setReadIds((prev) => {
+                                const next = new Set([...prev, n.id]);
+                                localStorage.setItem(READ_NOTIFS_KEY, JSON.stringify([...next]));
+                                return next;
+                              });
+                              setIsNotifOpen(false);
+                              navigate('/dashboard');
+                            }}
+                            className={`flex w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition hover:bg-slate-50 ${isRead ? 'opacity-60' : ''}`}
+                          >
+                            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                              <Icon className="h-3.5 w-3.5" />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="flex items-center gap-1.5">
+                                <span className="truncate text-xs font-semibold text-slate-900">{n.title}</span>
+                                {!isRead && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-600" />}
+                              </span>
+                              <span className="mt-0.5 block truncate text-[10px] text-slate-500">{n.detail}</span>
+                              <span className="mt-0.5 block text-[9px] text-slate-400">{n.time}</span>
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
                   </div>
-                  
-                  <div className="border-t border-white/[0.06] p-2">
-                    <button className="w-full rounded-xl py-2 text-center text-xs font-semibold text-slate-400 transition hover:bg-white/[0.04] hover:text-white">
+
+                  <div className="border-t border-slate-100 p-2">
+                    <button
+                      onClick={() => { setIsNotifOpen(false); navigate('/dashboard'); }}
+                      className="w-full rounded-xl py-2 text-center text-xs font-semibold text-slate-500 transition hover:bg-slate-50 hover:text-slate-700"
+                    >
                       View All Activity
                     </button>
                   </div>
@@ -135,16 +204,15 @@ export default function Navbar() {
             </AnimatePresence>
           </div>
 
-          {/* User Profile Dropdown */}
           <div className="relative" ref={profileRef}>
-            <button 
+            <button
               onClick={() => setIsProfileOpen(!isProfileOpen)}
-              className="flex items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 py-1.5 transition hover:bg-white/[0.08]"
+              className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 transition hover:border-slate-300 hover:bg-slate-50"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-blue-400 text-[10px] font-black text-white">
+              <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-blue-600 text-[10px] font-black text-white">
                 {initials}
               </span>
-              <span className="hidden text-xs font-medium text-white sm:block">{user.name.split(' ').slice(0, 2).join(' ')}</span>
+              <span className="hidden text-xs font-medium text-slate-700 sm:block">{(user?.name || 'User').split(' ').slice(0, 2).join(' ')}</span>
               <ChevronDown className={`h-3 w-3 text-slate-500 transition-transform ${isProfileOpen ? 'rotate-180' : ''}`} />
             </button>
 
@@ -155,41 +223,44 @@ export default function Navbar() {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 10, scale: 0.95 }}
                   transition={{ duration: 0.15 }}
-                  className="absolute right-0 mt-2 w-56 rounded-2xl border border-white/[0.08] bg-[#071226]/95 p-2 shadow-2xl backdrop-blur-xl z-50"
+                  className="absolute right-0 z-50 mt-2 w-56 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg"
                 >
-                  <div className="px-3 py-2 border-b border-white/[0.06] mb-2">
-                    <p className="text-sm font-bold text-white">{user.name}</p>
-                    <p className="text-[10px] text-slate-400">{user.email || 'faculty@visiongrade.ai'}</p>
+                  <div className="mb-2 border-b border-slate-100 px-3 py-2">
+                    <p className="text-sm font-bold text-slate-900">{user?.name || 'Faculty User'}</p>
+                    <p className="text-[10px] text-slate-500">{user?.email || 'faculty@visiongrade.ai'}</p>
                     <div className="mt-2 flex items-center gap-2">
-                      <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[9px] font-bold text-blue-300">ADMIN</span>
+                      <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[9px] font-bold text-blue-700">{roleLabel}</span>
                     </div>
                   </div>
-                  
+
                   <div className="space-y-1">
                     <Link
                       to="/profile"
                       onClick={() => setIsProfileOpen(false)}
-                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
                     >
                       <UserCircle className="h-4 w-4" />
                       My Profile
                     </Link>
-                    <Link
-                      to="/login"
-                      onClick={() => setIsProfileOpen(false)}
-                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/10 hover:text-rose-200"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        logout();
+                        setIsProfileOpen(false);
+                        navigate('/login');
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 hover:text-rose-700"
                     >
                       <LogOut className="h-4 w-4" />
                       Sign Out
-                    </Link>
+                    </button>
                   </div>
                 </motion.div>
               )}
             </AnimatePresence>
           </div>
 
-          {/* Mobile menu */}
-          <button className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.07] bg-white/[0.04] text-white lg:hidden">
+          <button className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 lg:hidden">
             <Menu className="h-4 w-4" />
           </button>
         </div>
